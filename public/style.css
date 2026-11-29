@@ -423,3 +423,6 @@ table.fin tr.big td{font-size:1.1em}
 .pf-nums{display:flex;flex-wrap:wrap;gap:6px;align-items:flex-end;margin-top:6px}.pf-nums label{font-size:12px;flex:1;min-width:80px;margin:0}.pf-nums input{margin-top:2px}
 .pf-amt{min-width:90px;text-align:right}
 .pf-paste{border:1px dashed var(--line,#d8c9b8);border-radius:10px;padding:8px;margin:6px 0;display:grid;gap:6px}
+
+.appt-note.open{white-space:normal}
+.appt-head .badge{flex-shrink:0}
