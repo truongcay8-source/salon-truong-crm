@@ -365,7 +365,7 @@ test('bảng lương: chỉ Lãnh đạo xem; lương cứng theo công, HH từ
   assert.equal(x.base, 2750000);
   assert.equal(x.allowance, 1600000);
   assert.equal(x.commission_detail.service, Math.round(10000000 * svc.commission_rate));
-  assert.equal(x.bonus, 200000);
+  assert.equal(x.bonus, 100000, 'lũy tiến: (10tr − 5tr) × 2%, không phải 10tr × 2%');
   assert.equal(x.kpi, 1000000);
   assert.equal(x.floor_topup, 0, 'KPI 50% < 70% → không bù sàn');
   assert.equal(x.net, x.subtotal - 1000000);
@@ -1114,4 +1114,12 @@ test('Sổ đặt lịch: sửa chữ ô / đổi giờ không tạo lịch trù
   db.prepare("INSERT INTO appointments(guest_name,staff_id,date,time,status,note) VALUES ('E Phương',?,?,'15:00','booked','E Phương 0947072992')").run(duong, D);
   assert.equal(list().length, 3); I.dedupeAppointments(); assert.equal(list().length, 2);
   db.prepare('DELETE FROM appointments WHERE date=?').run(D);
+});
+
+test('Thưởng DS lũy tiến từng phần: DS 69tr với bậc 40/60/80/100tr = 2/4/6/8% → 760k', () => {
+  const { progressive } = require('../server/payroll');
+  const t = [[40e6, .02], [60e6, .04], [80e6, .06], [100e6, .08]].map(([from, pct]) => ({ from, pct }));
+  assert.equal(progressive(t, 69e6).bonus, 760000);
+  assert.equal(progressive(t, 39e6).bonus, 0);
+  assert.equal(progressive(t, 120e6).bonus, 400000 + 800000 + 1200000 + 1600000);
 });

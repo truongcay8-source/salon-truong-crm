@@ -3015,7 +3015,7 @@ function payslip(r, uid, after) {
     ${line('(D) HH làm phụ', money(c.assist), x.assist_count + ' lượt phụ')}
     ${c.card ? line('(E) HH bán thẻ', money(c.card)) : ''}
     ${c.surcharge ? line('(F) Phần phụ thu', money(c.surcharge)) : ''}
-    ${line('(G) Thưởng DS theo bậc', money(x.bonus), `DS tính thưởng ${money(x.bonus_sales)}${x.bonus_pct ? ' × ' + pct(x.bonus_pct) : P.bonus_tiers.length ? ' · chưa đạt bậc' : ' · chưa cài bậc'}${x.gift_sales || x.family_sales ? ` (không tính tri ân ${money(x.gift_sales)}, ưu đãi ĐB ${money(x.family_sales)})` : ''}`)}
+    ${line('(G) Thưởng DS theo bậc', money(x.bonus), `DS tính thưởng ${money(x.bonus_sales)}${x.bonus_parts && x.bonus_parts.length ? ' · lũy tiến: ' + x.bonus_parts.map((b) => `${money(b.amount)} × ${pct(b.pct)}`).join(' + ') : x.bonus_pct ? ' × ' + pct(x.bonus_pct) : P.bonus_tiers.length ? ' · chưa đạt bậc' : ' · chưa cài bậc'}${x.gift_sales || x.family_sales ? ` (không tính tri ân ${money(x.gift_sales)}, ưu đãi ĐB ${money(x.family_sales)})` : ''}`)}
     ${P.kpi_max ? line('(H) Thưởng KPI', money(x.kpi), `${money(P.kpi_max)} × ${pct(x.kpi_pct)}`) : ''}
     ${line('Tổng theo cơ chế', money(x.subtotal))}
     ${x.floor_topup ? line('Bù sàn chuyển tiếp', money(x.floor_topup), `sàn ${money(P.floor_amount)}${P.floor_until ? ' đến ' + dmy(P.floor_until) : ''}`) : ''}
@@ -3050,7 +3050,7 @@ function payParams(x, after) {
     <label>Phụ cấp / tháng (đ)<input name="allowance" inputmode="numeric" value="${P.allowance || ''}"></label>
     <label>Trừ mỗi lỗi (đ)<input name="error_penalty" inputmode="numeric" value="${P.error_penalty || ''}"></label>
     <label>Thưởng KPI tối đa (đ)<input name="kpi_max" inputmode="numeric" value="${P.kpi_max || ''}"></label>
-    <label class="full">Bậc thưởng DS (mỗi dòng: mốc DS = %)<textarea name="tiers" rows="4" placeholder="40000000 = 2&#10;60000000 = 4&#10;80000000 = 6">${P.bonus_tiers.map((t) => `${t.from} = ${Math.round(t.pct * 1000) / 10}`).join('\n')}</textarea>
+    <label class="full">Bậc thưởng DS – lũy tiến từng phần: phần DS trên mốc nào hưởng % mốc đó (mỗi dòng: mốc DS = %)<textarea name="tiers" rows="4" placeholder="40000000 = 2&#10;60000000 = 4&#10;80000000 = 6">${P.bonus_tiers.map((t) => `${t.from} = ${Math.round(t.pct * 1000) / 10}`).join('\n')}</textarea>
       <span class="small muted">Đạt mốc nào nhận % đó trên toàn bộ DS tính thưởng.</span></label>
     <label>Sàn thu nhập (đ, bỏ trống = không)<input name="floor_amount" inputmode="numeric" value="${P.floor_amount || ''}"></label>
     <label>Sàn áp dụng đến ngày<input name="floor_until" type="date" value="${P.floor_until || ''}"></label>
