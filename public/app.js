@@ -1772,8 +1772,12 @@ async function visitForm(v = {}, after) {
     cards = [...own, ...extraCards.filter((c) => !own.some((o) => o.id === c.id))];
     const sel = pick || v.card_id;
     const gift = !sel && cards.find((c) => c.sale_type === 'gift' && c.balance > 0 && c.customer_id === Number(customerId));
+    // Thẻ trả trước khách đã nạp: hiện ngay số dư + nút trừ thẻ (Vinh 30/11: không phải mở ô chọn mới thấy)
+    const prepaid = cards.filter((c) => c.sale_type !== 'gift' && c.balance > 0 && c.customer_id === Number(customerId));
     $('#cardBox').innerHTML = (gift ? `<div class="gift-ban">🎁 Khách có <b>${esc(gift.name)}</b> (${esc(gift.code)}) còn <b>${money(gift.balance)}</b>. Chỉ dùng 1 lần, dư không giữ lại.
         <button type="button" class="btn sm primary" id="useGift">Dùng thẻ cho lượt này</button></div>` : '')
+      + prepaid.map((c) => `<div class="gift-ban card-ban">💳 Thẻ trả trước <b>${esc(c.name)}</b> (${esc(c.code)}) còn <b>${money(c.balance)}</b>${c.expires_at ? ` · hạn ${dmy(c.expires_at)}${c.expires_at < S.today ? ' <b style="color:var(--bad)">(HẾT HẠN)</b>' : ''}` : ''}
+        ${Number(sel) === c.id ? '<span class="badge ok">✓ Đang trừ thẻ này</span>' : `<button type="button" class="btn sm primary" data-usecard="${c.id}">Trừ vào thẻ này</button>`}</div>`).join('')
       + (cards.length ? `<div class="form-grid"><div><label>Trừ vào thẻ</label><select name="card_id"><option value="">Không dùng thẻ</option>
       ${cards.map((c) => `<option value="${c.id}" ${sel === c.id ? 'selected' : ''}>${esc(c.code)} · ${esc(c.name)} · còn ${money(c.balance)}${c.customer_id !== Number(customerId) ? ' · thẻ của ' + esc(c.customer_name) : ''}${c.expires_at < S.today ? ' (HẾT HẠN)' : ''}</option>`).join('')}</select></div>
       <div><label>Số tiền trừ thẻ (trống = tự tính)</label><input type="number" name="card_paid" min="0" step="1000" value="${isEdit && v.card_id ? v.card_paid : ''}"><div class="small muted" id="cardHint"></div></div></div>` : '')
@@ -1782,6 +1786,8 @@ async function visitForm(v = {}, after) {
       + (customerId ? `<div class="row small" style="margin-top:6px"><span class="muted">Khách dùng thẻ tặng của người khác?</span><input id="giftQ" placeholder="Mã thẻ (T1M-…) hoặc SĐT chủ thẻ" style="width:auto;flex:1;min-width:150px"><button type="button" class="btn sm" id="giftFind">Tìm thẻ</button></div></details>` : '');
     if (cards.length) { f.card_id.onchange = calc; f.card_paid.oninput = calc; }
     const ug = $('#useGift'); if (ug) ug.onclick = () => loadCards(customerId, gift.id);
+    $$('[data-usecard]', $('#cardBox')).forEach((b) => (b.onclick = () => loadCards(customerId, Number(b.dataset.usecard))));
+    if (pick && f.card_id) calc();
     // Bán / tặng thẻ ngay trong phiếu thu, rồi chọn luôn thẻ đó để trừ
     const giftType = S.cardTypes.find((t) => t.active && !t.price && t.fixed_expiry) || S.cardTypes.find((t) => t.active && !t.price);
     const makeCard = async (body) => {

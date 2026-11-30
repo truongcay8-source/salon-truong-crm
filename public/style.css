@@ -433,3 +433,6 @@ table.fin tr.big td{font-size:1.1em}
 .pos-s{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #discFor:empty{display:none}
 #discFor .chip:not(.on){text-decoration:line-through;opacity:.55}
+.card-ban{background:#eef5ff;border-color:#c9dcf5}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .card-ban { background: #14263a; border-color: #2a4a72; } }
+:root[data-theme="dark"] .card-ban { background: #14263a; border-color: #2a4a72; }
