@@ -53,6 +53,17 @@ function parseTiers(v) {
     .filter((t) => t.from > 0 && t.pct > 0 && t.pct < 1).sort((a, b) => a.from - b.from);
 }
 function tierFor(tiers, sales) { let pct = 0; for (const t of tiers) if (sales >= t.from) pct = t.pct; return pct; }
+// Vinh 30/11/2026: thưởng DS LŨY TIẾN TỪNG PHẦN (như thuế TNCN) – phần DS nằm trong bậc nào hưởng % bậc đó,
+// không nhân % bậc cao nhất cho toàn bộ DS. VD bậc 40/60/80/100tr = 2/4/6/8%, DS 69tr → 20tr×2% + 9tr×4% = 760k.
+function progressive(tiers, sales) {
+  const parts = [];
+  tiers.forEach((t, i) => {
+    const hi = i + 1 < tiers.length ? tiers[i + 1].from : Infinity;
+    const amt = Math.max(0, Math.min(sales, hi) - t.from);
+    if (amt > 0) parts.push({ from: t.from, amount: amt, pct: t.pct, bonus: Math.round(amt * t.pct) });
+  });
+  return { bonus: parts.reduce((a, p) => a + p.bonus, 0), parts };
+}
 
 function compute(month) {
   const from = month + '-01', to = monthEnd(month);
@@ -86,7 +97,8 @@ function compute(month) {
     const tiers = parseTiers(p.bonus_tiers);
     const bonusSales = s.bonus_sales || 0;
     const bonusPct = tierFor(tiers, bonusSales);
-    const bonus = Math.round(bonusSales * bonusPct);
+    const prog = progressive(tiers, bonusSales);
+    const bonus = prog.bonus;
     const kpi = Math.round(p.kpi_max * Math.max(0, Math.min(1, kpiPct)));
     const subtotal = base + allowance + commission + bonus + kpi;
     const floorOn = p.floor_amount > 0 && (!p.floor_until || from <= p.floor_until) && kpiPct >= (p.floor_kpi_min || 0);
@@ -100,7 +112,7 @@ function compute(month) {
       params: { ...p, bonus_tiers: tiers }, input: { days: inp.days ?? null, kpi_pct: inp.kpi_pct ?? null, errors: inp.errors || 0, advance, plus, minus, note: inp.note || '' },
       days, days_auto: daysAuto, days_source: inp.days != null ? 'nhập tay' : att.has(u.id) ? 'chấm công' : 'công chuẩn − ngày off', std_days: std, kpi_pct: kpiPct,
       sales: s.sales || 0, bonus_sales: bonusSales, gift_sales: s.gift_sales || 0, family_sales: s.family_sales || 0, by_group: s.by_group || {}, main_count: s.main_count || 0, assist_count: s.assist_count || 0,
-      base, allowance, commission_detail: c, commission, bonus_pct: bonusPct, bonus, kpi, subtotal, floor_topup: topup,
+      base, allowance, commission_detail: c, commission, bonus_pct: bonusPct, bonus, bonus_parts: prog.parts, kpi, subtotal, floor_topup: topup,
       tip_shared: tipShared, tip_private: tipPrivate, plus, minus, advance, warranty, warranty_list: s.warranty_list || [], net,
     };
   });
@@ -197,4 +209,4 @@ function mount(app, { OWNER }) {
   });
 }
 
-module.exports = { mount, compute, payroll, parseTiers };
+module.exports = { mount, compute, payroll, parseTiers, progressive };
