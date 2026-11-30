@@ -464,6 +464,15 @@ function salesReport(from, to, user) {
       const main = per.get(i.main_staff_id);
       const fr = famRate(v);
       if (main) { main.sales -= net; main.gift_sales -= net * gr; main.family_sales -= net * fr; }
+      // Phần treo (khách chưa trả) của dòng này cũng chuyển sang người làm dòng → họ thấy để đòi
+      const heldLine = inRange.has(v.id) && kf < 1 ? Math.round(i.price * f * (1 - kf)) : 0;
+      if (heldLine > 0) {
+        const c = cnameH.get(v.customer_id) || {};
+        if (main) { main.hold_sales -= heldLine; const e = main.hold_list.find((h) => h.id === v.id); if (e) { e.amount -= heldLine; if (e.amount <= 0) main.hold_list.splice(main.hold_list.indexOf(e), 1); } }
+        m.hold_sales += heldLine;
+        const e2 = m.hold_list.find((h) => h.id === v.id);
+        if (e2) e2.amount += heldLine; else m.hold_list.push({ id: v.id, code: v.code, date: v.date, customer_id: v.customer_id, name: c.name, phone: c.phone, amount: heldLine });
+      }
       m.sales += net; m.gift_sales += net * gr; m.family_sales += net * fr; m.main_commission += (i.commission || 0) * kf;
       if (!helped.has(v.id + ':' + i.staff_id)) { helped.add(v.id + ':' + i.staff_id); if (inRange.has(v.id)) m.main_count++; }
     }
@@ -698,7 +707,7 @@ function dayMoney(date) {
   };
 }
 
-module.exports = { splitCommission, recalcCommissions, sameDayDupService,
+module.exports = { heldAmount, splitCommission, recalcCommissions, sameDayDupService,
   dayMoney,
   cardCommission, cardSplit,
   staffCustomerReport,

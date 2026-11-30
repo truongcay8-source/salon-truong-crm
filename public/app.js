@@ -1993,11 +1993,16 @@ async function salesLines(from, to, staffId, grp, after) {
   const r = await api(`/reports/sales-lines?from=${from}&to=${to}&staff_id=${staffId}${grp ? '&grp=' + encodeURIComponent(grp) : ''}`);
   openModal(`${esc(staffName(staffId))} – ${grp ? esc(grp) : 'tất cả dịch vụ'} (${dmy(from).slice(0, 5)}–${dmy(to).slice(0, 5)})`,
     `<div class="small muted" style="margin-bottom:8px">Dòng nào <b>không phải ${esc(staffName(staffId))} làm</b>: bấm <b>Sửa</b> → ở dòng dịch vụ đó chọn <b>Chính: tên người làm</b> → Lưu. Doanh số, hoa hồng chuyển sang đúng người. Ô "Sổ ghi" là chữ trong ô sổ đặt lịch để đối chiếu.</div>
+    ${(() => { const hv = new Map(); r.lines.filter((l) => l.held && l.role !== 'phụ').forEach((l) => { const x = hv.get(l.visit_id) || { ...l, amt: 0 }; x.amt += l.held; hv.set(l.visit_id, x); });
+      return hv.size ? `<div class="hold-box" style="margin-bottom:8px"><div class="stat-line"><span><b>⏳ ${hv.size} khách chưa thanh toán – treo, đòi được mới cộng doanh số</b></span><b class="warn-t">${money(r.held)}</b></div>
+        ${[...hv.values()].map((x) => `<div class="stat-line small"><span>${dmy(x.date).slice(0, 5)} · ${x.customer_id ? `<a href="#customer?id=${x.customer_id}">${esc(x.customer_name || '')}</a>` : esc(x.customer_name || '')} <span class="muted">${esc(x.code || '')}</span></span><b>${money(x.amt)}</b></div>`).join('')}</div>` : ''; })()}
     <div class="table-wrap"><table><thead><tr><th>Ngày</th><th>Khách</th><th>Dịch vụ</th><th>Vai trò</th><th class="num">Tiền</th><th>Sổ ghi</th><th></th></tr></thead><tbody>
     ${r.lines.map((l) => `<tr><td class="nowrap">${dmy(l.date).slice(0, 5)} ${esc(l.time || '')}</td><td>${l.customer_id ? `<a href="#customer?id=${l.customer_id}">${esc(l.customer_name || '')}</a>` : esc(l.customer_name || '')}</td><td>${esc(l.name)}<div class="small muted">${esc(l.grp)}</div></td>
-      <td class="small">${esc(l.role)}</td><td class="num">${money(l.net)}</td><td class="small muted">${esc(l.note || '')}</td>
+      <td class="small">${esc(l.role)}${l.held ? '<div><span class="badge bad">⏳ chưa trả</span></div>' : ''}</td><td class="num">${money(l.net)}${l.held ? `<div class="small warn-t">treo ${money(l.held)}</div>` : ''}</td><td class="small muted">${esc(l.note || '')}</td>
       <td class="nowrap"><button class="btn sm" data-lrc="${l.visit_id}">Hóa đơn</button>${isOwner() ? `<button class="btn sm" data-lev="${l.visit_id}">Sửa</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">Không có dòng nào</td></tr>'}
-    </tbody></table></div><div class="stat-line" style="margin-top:8px"><span>Tổng (không gồm dòng làm phụ)</span><b>${money(r.total)}</b></div>`);
+    </tbody></table></div><div class="stat-line" style="margin-top:8px"><span>Tổng (không gồm dòng làm phụ)</span><b>${money(r.total)}</b></div>
+    ${r.held ? `<div class="stat-line"><span class="warn-t">⏳ Trong đó treo – khách chưa trả (chưa tính DS/HH, đòi được mới cộng)</span><b class="warn-t">−${money(r.held)}</b></div>
+    <div class="stat-line"><span><b>Đã tính doanh số</b></span><b>${money(r.total - r.held)}</b></div>` : ''}`);
   $$('[data-lrc]').forEach((b) => (b.onclick = () => showReceipt(b.dataset.lrc)));
   $$('[data-lev]').forEach((b) => (b.onclick = () => guard(b, async () => { const v = await api('/visits/' + b.dataset.lev); closeModal(); visitForm(v, () => { after && after(); }); })));
 }

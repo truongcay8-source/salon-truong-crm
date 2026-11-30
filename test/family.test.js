@@ -1148,3 +1148,18 @@ test('Giảm giá riêng dòng: cắt giữ giá, hóa chất giảm 20% → doa
   assert.ok(s.summary.discounts >= 275000);
   db.prepare("UPDATE visits SET status='deleted' WHERE id=?").run(v.id);
 });
+
+test('Treo nợ: dòng do người khác làm → phần treo của dòng hiện ở danh sách đòi của người làm', () => {
+  const L = require('../server/logic');
+  const [s1, s2] = db.prepare("SELECT id FROM users WHERE role<>'owner' AND active=1 ORDER BY id LIMIT 2").all().map((u) => u.id);
+  const c = db.prepare('SELECT id FROM customers ORDER BY id').get().id;
+  const row = (u) => L.salesReport('2024-05-01', '2024-05-31', { role: 'owner' }).rows.find((x) => x.user_id === u) || { hold_sales: 0, hold_list: [] };
+  const b1 = row(s1).hold_sales, b2 = row(s2).hold_sales;
+  const id = db.prepare("INSERT INTO visits(code,customer_id,date,time,main_staff_id,subtotal,surcharge,discount,total,card_paid,cash_paid,payment_method,debt,main_commission,assistant_commission,tip,status) VALUES ('HOLD2',?,'2024-05-10','10:00',?,1000000,0,0,1000000,0,0,NULL,1000000,0,0,0,'done')").run(c, s1).lastInsertRowid;
+  db.prepare("INSERT INTO visit_items(visit_id,name,grp,price,qty,staff_id) VALUES (?,'Cắt','Cắt',200000,1,NULL)").run(id);
+  db.prepare("INSERT INTO visit_items(visit_id,name,grp,price,qty,staff_id) VALUES (?,'Uốn','Hóa chất',800000,1,?)").run(id, s2);
+  assert.equal(row(s1).hold_sales - b1, 200000);
+  assert.equal(row(s2).hold_sales - b2, 800000);
+  assert.ok(row(s2).hold_list.some((h) => h.code === 'HOLD2' && h.amount === 800000));
+  db.prepare("UPDATE visits SET status='deleted' WHERE id=?").run(id);
+});
