@@ -1570,7 +1570,9 @@ async function visitForm(v = {}, after) {
     .map((s) => `<option value="${s.id}" data-price="${s.price}" ${s.id === sel ? 'selected' : ''}>${esc(s.name)}${s.price ? ' · ' + (s.price / 1000) + 'k' : ''}</option>`).join('')}</optgroup>`).join('')
     + (S.materials.some((m) => m.kind === 'retail' && m.active) ? `<optgroup label="🛍 Sản phẩm bán lẻ (trừ kho)">${S.materials.filter((m) => m.kind === 'retail' && m.active)
       .map((m) => `<option value="m${m.id}" data-price="${m.sell_price || 0}">${esc(m.name)}${m.sell_price ? ' · ' + kMoney(m.sell_price) : ''}</option>`).join('')}</optgroup>` : '');
-  let items = v.items ? v.items.map((i) => ({ ...(i.material_id ? { material_id: i.material_id, qty: i.qty || 1 } : { service_id: i.service_id, name: i.name }), price: i.disc ? i.list_price : i.price, disc: i.disc || 0, staff_id: i.staff_id || '', assistant_id: i.assistant_id ?? '' })) : [];
+  let items = v.items ? v.items.map((i) => ({ ...(i.material_id ? { material_id: i.material_id, qty: i.qty || 1 } : { service_id: i.service_id, name: i.name }), price: i.disc ? i.list_price : i.price, disc: i.disc || 0,
+    // Phiếu đã lưu: mỗi dòng giữ ĐÚNG người làm / người phụ đã ghi – đổi ô Thợ chính / Người phụ ở trên không kéo các dòng đổi theo
+    staff_id: i.staff_id || (v.id ? v.main_staff_id || '' : ''), assistant_id: i.assistant_id ?? (v.id ? v.assistant_id || 0 : '') })) : [];
   // Giảm % chỉ cho 1 số dòng (vd cắt không giảm, hóa chất giảm): dòng bị tắt nodisc=true
   const initPct = (() => { const d = items.find((i) => i.disc && Number(i.price)); return d ? Math.round((d.disc / Number(d.price)) * 100) : 0; })();
   if (initPct) items.forEach((i) => { i.nodisc = !i.disc; });
@@ -1676,8 +1678,9 @@ async function visitForm(v = {}, after) {
       <select data-i="${i}" class="istaff" title="Thợ làm dòng này (hoa hồng dịch vụ tính cho người này)"><option value="">Chính: ${esc(hdrName(f.main_staff_id.value) || 'thợ chính')}</option>${activeStaff().filter((s) => String(s.id) !== String(f.main_staff_id.value)).map((s) => `<option value="${s.id}" ${Number(it.staff_id) === s.id ? 'selected' : ''}>Chính: ${esc(s.full_name)}</option>`).join('')}</select>
       <select data-i="${i}" class="iasst" title="Người phụ của dòng này (hoa hồng phụ tính cho người này)"><option value="">Phụ: ${esc(hdrName(f.assistant_id.value) || 'không có')}</option>${f.assistant_id.value ? `<option value="0" ${it.assistant_id === 0 || it.assistant_id === '0' ? 'selected' : ''}>Phụ: không có</option>` : ''}${activeStaff().filter((s) => String(s.id) !== String(f.assistant_id.value)).map((s) => `<option value="${s.id}" ${Number(it.assistant_id) === s.id ? 'selected' : ''}>Phụ: ${esc(s.full_name)}</option>`).join('')}</select>
       <input type="number" data-i="${i}" class="iprice" min="0" step="1000" value="${it.price ?? ''}" placeholder="Giá"><button type="button" class="icon-btn" data-rm="${i}">×</button></div>`).join('');
-    $$('.istaff', f).forEach((s) => (s.onchange = () => { items[s.dataset.i].staff_id = s.value; }));
-    $$('.iasst', f).forEach((s) => (s.onchange = () => { items[s.dataset.i].assistant_id = s.value; }));
+    // Chọn tay ở dòng → ghi cứng người đó (kể cả chọn trùng thợ chính / người phụ ở trên), không nhảy theo ô trên nữa
+    $$('.istaff', f).forEach((s) => (s.onchange = () => { items[s.dataset.i].staff_id = s.value || f.main_staff_id.value; }));
+    $$('.iasst', f).forEach((s) => (s.onchange = () => { items[s.dataset.i].assistant_id = s.value === '' ? (f.assistant_id.value || 0) : s.value; }));
     $$('.isvc', f).forEach((s) => (s.onchange = () => {
       const o = s.selectedOptions[0], price = o && o.dataset.price ? Number(o.dataset.price) : '';
       const who = items[s.dataset.i] ? items[s.dataset.i].staff_id : '', asst = items[s.dataset.i] ? items[s.dataset.i].assistant_id : '';
@@ -1901,7 +1904,7 @@ async function visitForm(v = {}, after) {
   if (initPct) { $('#discPct').value = initPct; calc(); }
   f.assistant_id.addEventListener('change', calc);
   $('#paidAct').addEventListener('input', () => { if (debtNow() && !v.debt_paid_at) { f.debt.value = ''; calc(); } else paidSync(); });
-  f.main_staff_id.addEventListener('change', () => { const sw = items.map((it) => levelSwap(it, f.main_staff_id.value)).some(Boolean); renderItems(); if (sw) toast('Đã đổi giá cắt theo cấp của thợ chính'); });
+  f.main_staff_id.addEventListener('change', () => { const sw = items.map((it) => levelSwap(it, it.staff_id || f.main_staff_id.value)).some(Boolean); renderItems(); if (sw) toast('Đã đổi giá cắt theo cấp của thợ chính'); });
   f.assistant_id.addEventListener('change', () => renderItems());
   renderItems();
   if (!isEdit && !used.length) autoRecipe(); else renderUsed();
