@@ -177,6 +177,8 @@ function saveVisit(input, user, existing, opts = {}) {
   if (!items.length) throw bad('Chọn ít nhất 1 dịch vụ');
   const lineAsst = (it) => (it.assistant_id === undefined || it.assistant_id === null || it.assistant_id === '' ? null : Math.max(0, int(it.assistant_id)));
   const svcStmt = db.prepare('SELECT * FROM services WHERE id=?');
+  // Giảm riêng dòng: giá lưu = giá sau giảm → doanh số, hoa hồng, thưởng của dòng đó tự tính trên tiền thực thu, dòng khác giữ nguyên
+  const lineDisc = (it, o) => { const d = Math.min(o.price, Math.max(0, int(it.disc) || 0)); return { ...o, price: o.price - d, list_price: d ? o.price : null, disc: d }; };
   const cleanItems = items.map((it) => {
     // Sản phẩm bán lẻ lấy từ kho: tên thật + số lượng, tính vào nhóm "Bán sản phẩm"
     if (it.material_id) {
@@ -186,15 +188,16 @@ function saveVisit(input, user, existing, opts = {}) {
       const ps = db.prepare("SELECT * FROM services WHERE grp='Bán sản phẩm' AND active=1 ORDER BY id LIMIT 1").get();
       const price = it.price != null && it.price !== '' ? int(it.price) : (m.sell_price || 0) * qty;
       if (price < 0) throw bad('Giá sản phẩm không hợp lệ');
-      return { service_id: ps ? ps.id : null, name: m.name + (qty > 1 ? ' ×' + qty : ''), grp: 'Bán sản phẩm', price, commission_rate: ps ? ps.commission_rate : 0, material_id: m.id, qty, staff_id: int(it.staff_id) || null, assistant_id: lineAsst(it) };
+      return lineDisc(it, { service_id: ps ? ps.id : null, name: m.name + (qty > 1 ? ' ×' + qty : ''), grp: 'Bán sản phẩm', price, commission_rate: ps ? ps.commission_rate : 0, material_id: m.id, qty, staff_id: int(it.staff_id) || null, assistant_id: lineAsst(it) });
     }
     const svc = it.service_id ? svcStmt.get(it.service_id) : null;
     const name = str(it.name) || (svc && svc.name);
     if (!name) throw bad('Dịch vụ thiếu tên');
     const price = it.price != null && it.price !== '' ? int(it.price) : svc ? svc.price : 0;
     if (price < 0) throw bad('Giá dịch vụ không hợp lệ');
-    return { service_id: svc ? svc.id : null, name, grp: svc ? svc.grp : str(it.grp) || 'Khác', price, commission_rate: svc ? svc.commission_rate : 0, staff_id: int(it.staff_id) || null, assistant_id: lineAsst(it) };
+    return lineDisc(it, { service_id: svc ? svc.id : null, name, grp: svc ? svc.grp : str(it.grp) || 'Khác', price, commission_rate: svc ? svc.commission_rate : 0, staff_id: int(it.staff_id) || null, assistant_id: lineAsst(it) });
   });
+  const lineDiscTotal = cleanItems.reduce((s, i) => s + i.disc, 0);
   const subtotal = cleanItems.reduce((s, i) => s + i.price, 0);
   const surcharge = Math.max(0, int(input.surcharge));
   let discount = Math.max(0, int(input.discount));
@@ -205,7 +208,7 @@ function saveVisit(input, user, existing, opts = {}) {
     input.discount_reason = 'Ưu đãi đặc biệt – giảm 50%';
   }
   if (discount > subtotal + surcharge) throw bad('Giảm giá lớn hơn tổng tiền');
-  if (discount > 0 && !str(input.discount_reason) && !opts.imported) throw bad('Ghi lý do giảm giá');
+  if ((discount > 0 || lineDiscTotal > 0) && !str(input.discount_reason) && !opts.imported) throw bad('Ghi lý do giảm giá');
   const total = subtotal + surcharge - discount;
 
   let cardId = int(input.card_id) || null;
@@ -267,7 +270,7 @@ function saveVisit(input, user, existing, opts = {}) {
 
   const row = {
     customer_id: customerId, date, time: str(input.time), main_staff_id: mainStaff, assistant_id: assistant,
-    subtotal, surcharge, discount, discount_reason: str(input.discount_reason), total,
+    subtotal, surcharge, discount, discount_reason: str(input.discount_reason), total, line_disc: lineDiscTotal,
     card_id: cardId, card_paid: cardPaid, cash_paid: cashPaid, payment_method: cashPaid > 0 ? pm : null, pay2_method: pay2Method, pay2_amount: pay2Amount, debt,
     tip: Math.max(0, int(input.tip)), tip_private: Math.max(0, int(input.tip_private)),
     tip_private_to: int(input.tip_private) > 0 ? int(input.tip_private_to) || mainStaff : null, main_commission: mainCommission, assistant_commission: assistantCommission,
@@ -293,8 +296,8 @@ function saveVisit(input, user, existing, opts = {}) {
       db.prepare('DELETE FROM visit_items WHERE visit_id=?').run(id);
       db.prepare('DELETE FROM card_txns WHERE visit_id=?').run(id);
     }
-    const ins = db.prepare('INSERT INTO visit_items(visit_id,service_id,name,grp,price,commission_rate,material_id,qty,staff_id,commission,assistant_id,asst_commission) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)');
-    for (const i of cleanItems) ins.run(id, i.service_id, i.name, i.grp, i.price, i.commission_rate, i.material_id || null, i.qty || null, i.staff_id || null, i.commission, i.assistant_id, i.asst_commission);
+    const ins = db.prepare('INSERT INTO visit_items(visit_id,service_id,name,grp,price,commission_rate,material_id,qty,staff_id,commission,assistant_id,asst_commission,list_price,disc) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+    for (const i of cleanItems) ins.run(id, i.service_id, i.name, i.grp, i.price, i.commission_rate, i.material_id || null, i.qty || null, i.staff_id || null, i.commission, i.assistant_id, i.asst_commission, i.list_price || null, i.disc || 0);
     // Hóa chất đã dùng + sản phẩm bán → trừ kho, tính giá cốt lượt
     if (!opts.imported) require('./stock').applyVisit(id, date, cleanItems, Array.isArray(input.materials) ? input.materials : null, user);
     if (cardId && cardPaid > 0) {
@@ -500,7 +503,7 @@ function salesReport(from, to, user) {
     service_cash: visits.reduce((s, v) => s + (!v.payment_method && /CHƯA THANH TOÁN/.test(v.note || '') ? 0 : v.cash_paid), 0),
     card_sales: cards.reduce((s, c) => s + c.price, 0),
     tips: visits.reduce((s, v) => s + v.tip, 0),
-    discounts: visits.reduce((s, v) => s + v.discount, 0),
+    discounts: visits.reduce((s, v) => s + v.discount + (v.line_disc || 0), 0),
     by_method: {},
     by_day: {},
     gift_by_group: giftByGroup,

@@ -544,6 +544,13 @@ VIEWS.dashboard = async (main) => {
 };
 // Mọi danh sách lịch hẹn dùng chung bố cục gọn (tên + trạng thái 1 dòng, nút xuống dòng riêng) – tránh bị bóp cột trên điện thoại
 function apptList(rows, showDate) { return apptListCompact(rows, showDate); }
+// Ghi chú ô sổ thường lặp lại tên khách ("c hiên v a thìn off 50% 392") → chỉ hiện phần còn lại ("off 50% 392")
+function noteShort(a) {
+  const n = String(a.note || '').trim(), nm = String(a.name || '').trim();
+  if (!n) return '';
+  if (nm && fold(n).startsWith(fold(nm))) return n.slice(nm.length).replace(/^[\s,.:;·\-–]+/, '').trim();
+  return n;
+}
 function apptListCompact(rows, showDate) {
   if (!rows.length) return '<div class="empty">Không có lịch hẹn</div>';
   return rows.map((a) => `<div class="list-item"><div class="time-pill">${esc(a.time)}${showDate ? `<div class="small muted">${dmy(a.date).slice(0, 5)}</div>` : ''}</div>
@@ -552,7 +559,7 @@ function apptListCompact(rows, showDate) {
       ${a.visit_id && a.visit_total != null ? (a.pay_note === 'Chưa thanh toán' ? `<div class="small"><b style="color:var(--bad)">⚠ Đã làm, khách chưa trả ${money(a.visit_total)}</b> · <a href="#" data-rcpt="${a.visit_id}">Hóa đơn</a></div>${isOwner() ? `<div class="row" style="margin-top:4px">${S.settings.payment_methods.slice(0, 3).map((m) => `<button class="btn sm" data-apaid="${a.id}" data-m="${esc(m)}">Đã thu: ${esc(m)}</button>`).join('')}</div>` : ''}`
         : `<div class="small"><b style="color:var(--ok)">✓ Đã thu ${money(a.visit_total)}</b>${a.pay_note ? ' · ' + esc(a.pay_note) : ''} · <a href="#" data-rcpt="${a.visit_id}">Hóa đơn</a></div>`)
         : a.service && estTotal(a.service) && !['cancelled', 'noshow'].includes(a.status) ? `<div class="small">Dự kiến: <b>${money(estTotal(a.service))}</b></div>` : ''}
-      ${a.note ? `<div class="small muted appt-note" title="Bấm để xem đủ" onclick="this.classList.toggle('open')">📒 ${esc(a.note)}</div>` : ''}
+      ${noteShort(a) ? `<div class="small muted appt-note" title="Bấm để xem đủ" onclick="this.classList.toggle('open')">📒 ${esc(noteShort(a))}</div>` : ''}
       ${a.pay_note && a.status !== 'cancelled' && !(a.visit_id && a.visit_total != null) ? `<div class="small"><span class="badge ${a.pay_note === 'Chưa thanh toán' ? 'bad' : 'ok'}">${a.pay_note === 'Chưa thanh toán' ? '⚠ Chưa thanh toán' : '💵 ' + esc(a.pay_note)}</span></div>` : ''}
       ${a.cancel_reason && ['cancelled', 'noshow'].includes(a.status) ? `<div class="small" style="color:var(--bad)">Lý do: ${esc(a.cancel_reason)}</div>` : ''}
       <div class="appt-acts">
@@ -641,11 +648,11 @@ VIEWS.pos = async (main) => {
   const r = await api('/pos' + (date !== S.today ? '?date=' + date : ''));
   const who = (a) => `${a.staff_name ? esc(a.staff_name) : '<span class="muted">chưa gán thợ</span>'}`;
   const key = (a) => esc(fold([a.name, a.phone, a.staff_name, a.service, a.visit_code].filter(Boolean).join(' ')));
-  const late = (a) => { if (date !== S.today || !a.time) return ''; const m = toMin(new Date().toTimeString().slice(0, 5)) - toMin(a.time); return m > 15 ? `<span class="badge warn">trễ ${m} phút</span>` : ''; };
+  const late = (a) => { if (date !== S.today || !a.time) return ''; const m = toMin(new Date().toTimeString().slice(0, 5)) - toMin(a.time); return m > 15 ? `<span class="badge warn">trễ ${m >= 60 ? Math.floor(m / 60) + 'g' + (m % 60 ? String(m % 60).padStart(2, '0') : '') : m + 'p'}</span>` : ''; };
   const card = (a, kind) => `<div class="pos-tile ${kind}" data-k="${key(a)}" data-st="${esc(a.staff_name || '')}">
-    <div class="pos-h"><b>${esc(a.time || '')}</b><span class="pos-n">${a.customer_id ? `<a href="#customer?id=${a.customer_id}">${esc(a.name || 'Khách lẻ')}</a>` : esc(a.name || 'Khách lẻ')}</span>${a.gift_left && kind !== 'paid' ? `<span class="badge warn" title="Khách có thẻ tri ân chưa dùng">🎁 ${money(a.gift_left)}</span>` : ''}${kind === 'waiting' ? late(a) : ''}</div>
-    <div class="small muted pos-s">${esc(a.service || '')}${a.service ? ' · ' : ''}${who(a)}</div>
-    ${kind === 'waiting' ? `<div class="row"><button class="btn sm" data-in="${a.id}">✓ Khách đến</button><button class="btn sm primary" data-pay="${a.id}">💰 Thanh toán</button></div>` : ''}
+    <div class="pos-h"><b>${esc(a.time || '')}</b><span class="pos-n">${a.customer_id ? `<a href="#customer?id=${a.customer_id}">${esc(a.name || 'Khách lẻ')}</a>` : esc(a.name || 'Khách lẻ')}</span>${a.gift_left && kind !== 'paid' ? `<span class="badge warn" title="Khách có thẻ tri ân chưa dùng">🎁 ${money(a.gift_left)}</span>` : ''}</div>
+    <div class="small muted pos-s">${kind === 'waiting' ? late(a) + ' ' : ''}${esc(a.service || '')}${a.service ? ' · ' : ''}${who(a)}</div>
+    ${kind === 'waiting' ? `<div class="row"><button class="btn sm" data-in="${a.id}" title="Khách đã đến tiệm">✓ Đến</button><button class="btn sm primary" data-pay="${a.id}">💰 Thanh toán</button></div>` : ''}
     ${kind === 'serving' ? `<div class="row"><button class="btn primary" data-pay="${a.id}">💰 Thanh toán</button><button class="btn sm" data-out="${a.id}" title="Bấm nhầm">↶</button></div>` : ''}
     ${kind === 'unpaid' ? `<div class="row"><span class="badge bad">Chưa trả</span>${a.visit_total != null ? `<b>${money(a.visit_total)}</b>` : ''}<button class="btn sm" data-vw="${a.visit_id}">Xem</button></div>` : ''}
     ${kind === 'paid' ? `<div class="row"><span class="badge ok">✓ ${esc(a.payment_method || 'Đã thu')}</span>${a.visit_total != null ? `<b>${money(a.visit_total)}</b>` : ''}<button class="btn sm" data-vw="${a.visit_id}">${isOwner() ? 'Xem / sửa' : 'Hóa đơn'}</button></div>` : ''}
@@ -819,8 +826,8 @@ async function showReceipt(id) {
     <div class="rc-c rc-title">HÓA ĐƠN DỊCH VỤ</div>
     ${line('Số', esc(v.code))}${line('Ngày', `${dmy(v.date)} ${esc(v.time || '')}`)}
     ${line('Khách', esc(v.customer_name))}${line('Thợ', esc(v.main_staff_name || '') + (v.assistant_name ? ' + ' + esc(v.assistant_name) : ''))}
-    <hr>${v.items.map((i) => line(esc(i.name), money(i.price))).join('')}
-    ${v.surcharge ? line('Phụ thu', money(v.surcharge)) : ''}${v.discount ? line('Giảm giá' + (v.discount_reason ? ` (${esc(v.discount_reason)})` : ''), '−' + money(v.discount)) : ''}
+    <hr>${v.items.map((i) => line(esc(i.name) + (i.disc ? ` <span class="small muted">(gốc ${money(i.list_price)}, giảm ${money(i.disc)})</span>` : ''), money(i.price))).join('')}
+    ${v.surcharge ? line('Phụ thu', money(v.surcharge)) : ''}${v.discount ? line('Giảm giá' + (v.line_disc ? ' cả phiếu' : '') + (v.discount_reason ? ` (${esc(v.discount_reason)})` : ''), '−' + money(v.discount)) : ''}${v.line_disc && !v.discount && v.discount_reason ? line(`<span class="small muted">Lý do giảm: ${esc(v.discount_reason)}</span>`, '') : ''}
     <hr>${line('Tổng dịch vụ', money(v.total), true)}
     ${v.card_paid ? line(`Trừ thẻ ${esc(v.card_code || '')}`, '−' + money(v.card_paid)) : ''}
     ${line('Khách thanh toán', money(paid), true)}${v.payment_method && paid ? line('Hình thức', esc(v.payment_method)) : ''}
@@ -1563,7 +1570,10 @@ async function visitForm(v = {}, after) {
     .map((s) => `<option value="${s.id}" data-price="${s.price}" ${s.id === sel ? 'selected' : ''}>${esc(s.name)}${s.price ? ' · ' + (s.price / 1000) + 'k' : ''}</option>`).join('')}</optgroup>`).join('')
     + (S.materials.some((m) => m.kind === 'retail' && m.active) ? `<optgroup label="🛍 Sản phẩm bán lẻ (trừ kho)">${S.materials.filter((m) => m.kind === 'retail' && m.active)
       .map((m) => `<option value="m${m.id}" data-price="${m.sell_price || 0}">${esc(m.name)}${m.sell_price ? ' · ' + kMoney(m.sell_price) : ''}</option>`).join('')}</optgroup>` : '');
-  let items = v.items ? v.items.map((i) => (i.material_id ? { material_id: i.material_id, qty: i.qty || 1, price: i.price, staff_id: i.staff_id || '', assistant_id: i.assistant_id ?? '' } : { service_id: i.service_id, name: i.name, price: i.price, staff_id: i.staff_id || '', assistant_id: i.assistant_id ?? '' })) : [];
+  let items = v.items ? v.items.map((i) => ({ ...(i.material_id ? { material_id: i.material_id, qty: i.qty || 1 } : { service_id: i.service_id, name: i.name }), price: i.disc ? i.list_price : i.price, disc: i.disc || 0, staff_id: i.staff_id || '', assistant_id: i.assistant_id ?? '' })) : [];
+  // Giảm % chỉ cho 1 số dòng (vd cắt không giảm, hóa chất giảm): dòng bị tắt nodisc=true
+  const initPct = (() => { const d = items.find((i) => i.disc && Number(i.price)); return d ? Math.round((d.disc / Number(d.price)) * 100) : 0; })();
+  if (initPct) items.forEach((i) => { i.nodisc = !i.disc; });
   // Hóa chất đã dùng: amt theo ml/g (hoặc tuýp/chai nếu chưa khai dung tích)
   let used = (v.materials || []).map((x) => ({ material_id: x.material_id, amt: fromUnits(matById(x.material_id), x.qty) }));
   const recipeFor = (its) => {
@@ -1594,6 +1604,7 @@ async function visitForm(v = {}, after) {
     <div><label>Giảm giá</label><div class="row" style="gap:6px;flex-wrap:nowrap"><input type="number" name="discount" min="0" step="1000" value="${v.discount || ''}" style="flex:1;min-width:0">
       <input type="number" id="discPct" min="0" max="100" step="1" placeholder="%" title="Giảm theo % tiền dịch vụ" style="width:70px"><span class="muted">%</span></div>
       <div class="row" style="gap:4px;margin-top:4px">${[10, 15, 20, 30, 50].map((p) => `<button type="button" class="btn sm" data-dpct="${p}">${p}%</button>`).join('')}<button type="button" class="btn sm" data-dpct="0">Bỏ</button></div>
+      <div class="chips" id="discFor" style="margin-top:4px"></div>
       <div class="small muted" id="discTxt"></div></div>
     <div class="full" id="discRW" style="${v.discount ? '' : 'display:none'}"><label>Lý do giảm (bắt buộc khi có giảm)</label><input name="discount_reason" list="reasons" value="${esc(v.discount_reason || '')}">
       <datalist id="reasons"><option value="Khách quen"><option value="Khách giới thiệu"><option value="Khuyến mãi"><option value="Bù lỗi dịch vụ"><option value="Ưu đãi đặc biệt"><option value="Trẻ em dưới 13 tuổi (giảm 50%)"></datalist></div>
@@ -1681,12 +1692,22 @@ async function visitForm(v = {}, after) {
   };
   const calc = () => {
     const sub = items.reduce((s, i) => s + Number(i.price || 0), 0);
-    // Giảm theo %: tính trên tiền dịch vụ/sản phẩm (không tính phụ thu), làm tròn nghìn
+    // Giảm theo %: tính trên tiền dịch vụ/sản phẩm (không tính phụ thu), làm tròn nghìn.
+    // Bỏ chọn 1 dòng ở "Giảm cho" (vd cắt) → % chỉ trừ vào các dòng còn chọn, ghi riêng từng dòng để doanh số/hoa hồng đúng dòng
     const pct = Number($('#discPct').value || 0);
-    if (pct > 0) { f.discount.value = Math.round((sub * Math.min(100, pct)) / 100 / 1000) * 1000; $('#discTxt').textContent = `${pct}% của ${money(sub)} = −${money(Number(f.discount.value))}`; }
+    const real = items.filter((i) => i.service_id || i.name || i.material_id);
+    const partial = pct > 0 && real.length > 1 && real.some((i) => i.nodisc) && real.some((i) => !i.nodisc);
+    items.forEach((i) => { i.disc = partial && !i.nodisc ? Math.min(Number(i.price || 0), Math.round((Number(i.price || 0) * Math.min(100, pct)) / 100 / 1000) * 1000) : 0; });
+    const lineDisc = items.reduce((s, i) => s + i.disc, 0);
+    const lname = (i) => { const sv = i.service_id && S.services.find((x) => x.id === Number(i.service_id)); const m = i.material_id && matById(i.material_id); return (sv && sv.name) || (m && m.name) || i.name || 'Dòng'; };
+    const fb = $('#discFor');
+    fb.innerHTML = pct > 0 && real.length > 1 ? `<span class="small muted">Giảm cho:</span>${items.map((i, k) => (i.service_id || i.name || i.material_id) ? `<button type="button" class="chip ${i.nodisc ? '' : 'on'}" data-dfor="${k}" title="Bấm để bật/tắt giảm giá cho dòng này">${i.nodisc ? '' : '✓ '}${esc(lname(i).replace(/\s*·.*$/, ''))}</button>` : '').join('')}` : '';
+    $$('[data-dfor]', fb).forEach((b) => (b.onclick = () => { const it = items[b.dataset.dfor]; it.nodisc = !it.nodisc; if (items.every((x) => x.nodisc || !(x.service_id || x.name || x.material_id))) it.nodisc = false; calc(); }));
+    if (partial) { f.discount.value = ''; $('#discTxt').textContent = `${pct}% chỉ cho ${items.filter((i) => i.disc).map(lname).join(', ')} = −${money(lineDisc)}`; }
+    else if (pct > 0) { f.discount.value = Math.round((sub * Math.min(100, pct)) / 100 / 1000) * 1000; $('#discTxt').textContent = `${pct}% của ${money(sub)} = −${money(Number(f.discount.value))}`; }
     else $('#discTxt').textContent = Number(f.discount.value) > 0 && sub ? `≈ ${Math.round((Number(f.discount.value) / sub) * 1000) / 10}% tiền dịch vụ` : '';
-    const total = Math.max(0, sub + Number(f.surcharge.value || 0) - Number(f.discount.value || 0));
-    $('#discRW').style.display = Number(f.discount.value) > 0 ? '' : 'none';
+    const total = Math.max(0, sub + Number(f.surcharge.value || 0) - Number(f.discount.value || 0) - lineDisc);
+    $('#discRW').style.display = Number(f.discount.value) > 0 || lineDisc > 0 ? '' : 'none';
     const cardSel = f.card_id ? Number(f.card_id.value) : 0;
     let cardPaid = 0;
     if (cardSel) {
@@ -1877,6 +1898,7 @@ async function visitForm(v = {}, after) {
   };
   $('#discPct').addEventListener('input', () => setPct(Number($('#discPct').value) || 0));
   $$('[data-dpct]', f).forEach((b) => (b.onclick = () => setPct(Number(b.dataset.dpct))));
+  if (initPct) { $('#discPct').value = initPct; calc(); }
   f.assistant_id.addEventListener('change', calc);
   $('#paidAct').addEventListener('input', () => { if (debtNow() && !v.debt_paid_at) { f.debt.value = ''; calc(); } else paidSync(); });
   f.main_staff_id.addEventListener('change', () => { const sw = items.map((it) => levelSwap(it, f.main_staff_id.value)).some(Boolean); renderItems(); if (sw) toast('Đã đổi giá cắt theo cấp của thợ chính'); });
@@ -1890,8 +1912,8 @@ async function visitForm(v = {}, after) {
       const pa = $('#paidAct').value;
       if (pa !== '' && Number(pa) < due - debtNow()) throw new Error(`Khách đưa thiếu ${money(due - debtNow() - Number(pa))}: bấm "Ghi nợ" hoặc "Giảm giá" ở phần thanh toán`);
       const d = formData(f);
-      const body = { ...d, items: items.filter((i) => i.service_id || i.name || i.material_id).map((i) => (i.material_id ? { material_id: i.material_id, qty: i.qty || 1, price: i.price === '' ? null : Number(i.price), staff_id: Number(i.staff_id) || null, assistant_id: i.assistant_id === '' || i.assistant_id == null ? null : Number(i.assistant_id) }
-        : { service_id: i.service_id || null, name: i.name, price: i.price === '' ? null : Number(i.price), staff_id: Number(i.staff_id) || null, assistant_id: i.assistant_id === '' || i.assistant_id == null ? null : Number(i.assistant_id) })), appointment_id: v.appointment_id };
+      const body = { ...d, items: items.filter((i) => i.service_id || i.name || i.material_id).map((i) => (i.material_id ? { material_id: i.material_id, qty: i.qty || 1, price: i.price === '' ? null : Number(i.price), disc: i.disc || 0, staff_id: Number(i.staff_id) || null, assistant_id: i.assistant_id === '' || i.assistant_id == null ? null : Number(i.assistant_id) }
+        : { service_id: i.service_id || null, name: i.name, price: i.price === '' ? null : Number(i.price), disc: i.disc || 0, staff_id: Number(i.staff_id) || null, assistant_id: i.assistant_id === '' || i.assistant_id == null ? null : Number(i.assistant_id) })), appointment_id: v.appointment_id };
       if ($('#used')) body.materials = used.filter((u) => u.material_id && Number(u.amt) > 0).map((u) => ({ material_id: u.material_id, qty: toUnits(matById(u.material_id), u.amt) }));
       if (body.card_id && body.card_paid === '') body.card_paid = 0;
       if ($('#pay2Box').style.display === 'none') { body.pay2_method = ''; body.pay2_amount = 0; }
