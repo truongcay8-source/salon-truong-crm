@@ -1123,3 +1123,28 @@ test('Thưởng DS lũy tiến từng phần: DS 69tr với bậc 40/60/80/100tr
   assert.equal(progressive(t, 39e6).bonus, 0);
   assert.equal(progressive(t, 120e6).bonus, 400000 + 800000 + 1200000 + 1600000);
 });
+
+test('Giảm giá riêng dòng: cắt giữ giá, hóa chất giảm 20% → doanh số + hoa hồng tính đúng từng dòng', async () => {
+  const o = client(); assert.equal((await o.post('/login', { username: 'vinh', password: 'moi-vinh' })).status, 200);
+  const L = require('../server/logic');
+  const cut = db.prepare("SELECT id, commission_rate FROM services WHERE grp='Cắt' AND active=1 AND commission_rate>0 ORDER BY id LIMIT 1").get();
+  const chem = db.prepare("SELECT id, commission_rate FROM services WHERE grp='Hóa chất' AND active=1 AND commission_rate>0 ORDER BY id LIMIT 1").get();
+  const st = db.prepare("SELECT id FROM users WHERE username='duong'").get().id;
+  const cid = (await o.post('/customers', { name: 'Khách giảm dòng', phone: '0913777123' })).data.id;
+  let r = await o.post('/visits', { customer_id: cid, date: '2026-09-21', time: '10:00', main_staff_id: st, payment_method: 'Tiền mặt',
+    items: [{ service_id: cut.id, price: 785000 }, { service_id: chem.id, price: 1375000, disc: 275000 }] });
+  assert.equal(r.status, 400, 'giảm dòng cũng phải ghi lý do');
+  r = await o.post('/visits', { customer_id: cid, date: '2026-09-21', time: '10:00', main_staff_id: st, payment_method: 'Tiền mặt', discount_reason: 'Giảm 20%',
+    items: [{ service_id: cut.id, price: 785000 }, { service_id: chem.id, price: 1375000, disc: 275000 }] });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const v = db.prepare('SELECT * FROM visits WHERE id=?').get(r.data.id);
+  assert.equal(v.total, 785000 + 1100000); assert.equal(v.discount, 0); assert.equal(v.line_disc, 275000);
+  const its = db.prepare('SELECT * FROM visit_items WHERE visit_id=? ORDER BY id').all(v.id);
+  assert.equal(its[0].price, 785000); assert.equal(its[0].disc, 0);
+  assert.equal(its[1].price, 1100000); assert.equal(its[1].list_price, 1375000);
+  assert.equal(its[0].commission, Math.round(785000 * cut.commission_rate), 'cắt không giảm → HH trên giá đủ');
+  assert.equal(its[1].commission, Math.round(1100000 * chem.commission_rate), 'hóa chất HH trên giá sau giảm');
+  const s = L.salesReport('2026-09-21', '2026-09-21', { role: 'owner' });
+  assert.ok(s.summary.discounts >= 275000);
+  db.prepare("UPDATE visits SET status='deleted' WHERE id=?").run(v.id);
+});

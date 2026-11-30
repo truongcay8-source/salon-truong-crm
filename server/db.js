@@ -426,6 +426,10 @@ db.prepare("UPDATE visits SET discount_reason='Ưu đãi đặc biệt – giả
   // Người phụ của dòng: NULL = theo người phụ chung của phiếu, 0 = không có, >0 = người phụ riêng
   if (!ic.includes('assistant_id')) db.exec('ALTER TABLE visit_items ADD COLUMN assistant_id INTEGER');
   if (!ic.includes('asst_commission')) db.exec('ALTER TABLE visit_items ADD COLUMN asst_commission INTEGER');
+  // Giảm giá riêng từng dòng (Vinh 30/11: cắt không giảm, hóa chất giảm): price = giá sau giảm, list_price = giá gốc, disc = tiền giảm
+  if (!ic.includes('list_price')) db.exec('ALTER TABLE visit_items ADD COLUMN list_price INTEGER');
+  if (!ic.includes('disc')) db.exec('ALTER TABLE visit_items ADD COLUMN disc INTEGER NOT NULL DEFAULT 0');
+  if (!db.prepare('PRAGMA table_info(visits)').all().some((c) => c.name === 'line_disc')) db.exec('ALTER TABLE visits ADD COLUMN line_disc INTEGER NOT NULL DEFAULT 0');
 }
 module.exports = {
   diffObj, db, DATA_DIR, getSettings, num, audit, nextCode, GROUPS, GIFT_CARD };
