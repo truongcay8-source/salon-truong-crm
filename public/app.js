@@ -127,18 +127,18 @@ async function custQuick(id) {
   openModal(c.name + (c.code ? ' · ' + c.code : ''), `
     <div class="row" style="flex-wrap:wrap;gap:6px;margin-bottom:8px">${c.phone ? `<a class="btn sm" href="tel:${esc(c.phone)}">📞 ${esc(c.phone)}</a>` : ''}<span class="badge">${c.visit_count} lần đến</span>${c.staff_name ? `<span class="badge">Thợ phụ trách: ${esc(c.staff_name)}</span>` : ''}
       ${c.debt ? `<span class="badge bad">Còn nợ ${money(c.debt)}</span>` : ''}</div>
-    ${ta ? `<div class="card debt-note" style="margin:0 0 8px">📅 Hôm nay ${esc(ta.time || '')} · ${esc(ta.service || '')} · ${esc(ta.staff_name || '')} ${ta.visit_id ? `<span class="badge ok">✓ đã thu ${esc(ta.visit_code)}</span>` : '<span class="badge warn">chưa thu</span>'}</div>` : ''}
+    ${ta ? `<div class="card debt-note" style="margin:0 0 8px">📅 Hôm nay ${esc(ta.time || '')} · ${esc(ta.service || '')} · ${esc(ta.staff_name || '')} </div>` : ''}
     ${c.next_appt ? `<div class="small">📅 Lịch sắp tới: <b>${dmy(c.next_appt.date)} ${esc(c.next_appt.time || '')}</b> · ${esc(c.next_appt.service || '')} · ${esc(c.next_appt.staff_name || '')}</div>` : ''}
     ${c.cards.length ? `<div class="small" style="margin-top:6px">${c.cards.map((k) => `${k.gift ? '🎁' : '💳'} <b>${esc(k.name || k.code)}</b> còn <b>${money(k.balance)}</b>`).join(' · ')}</div>` : ''}
     ${c.formula ? `<div class="small" style="margin-top:6px">🧪 Công thức ${c.formula_at ? dmy(c.formula_at) : ''}: ${esc(c.formula)}</div>` : ''}
     ${c.notes ? `<div class="small muted" style="margin-top:6px">📝 ${esc(c.notes)}</div>` : ''}
     ${lastL ? `<h4 style="margin:12px 0 4px">Lần gần nhất</h4>${lastL}` : '<div class="small muted" style="margin-top:8px">Chưa có hóa đơn</div>'}
-    <div class="modal-foot"><button class="btn" id="qcP">👤 Hồ sơ</button><button class="btn" id="qcA">📅 Đặt lịch</button>${ta && ta.visit_id ? '' : '<button class="btn primary" id="qcV">💰 Thanh toán</button>'}</div>`);
+    <div class="modal-foot"><button class="btn" id="qcP">👤 Hồ sơ</button><button class="btn" id="qcA">📅 Đặt lịch</button><button class="btn primary" id="qcV">🧾 Thu ngân</button></div>`);
   const after = () => { if (VIEWS[S.page]) VIEWS[S.page]($('#main')); };
   $$('[data-qrc]').forEach((b) => (b.onclick = () => { closeModal(); showReceipt(Number(b.dataset.qrc)); }));
   $('#qcP').onclick = () => { closeModal(); go('customer', { id: c.id }); };
   $('#qcA').onclick = () => { closeModal(); apptForm({ customer_id: c.id, customer_code: c.code, name: c.name }, after); };
-  if ($('#qcV')) $('#qcV').onclick = () => { closeModal(); visitForm(ta ? { customer_id: c.id, customer: c, appointment_id: ta.id, main_staff_id: ta.staff_id, assistant_id: ta.assistant_id || null, service: ta.service, date: S.today, time: ta.time } : { customer_id: c.id, customer: c }, after); };
+  $('#qcV').onclick = () => { closeModal(); go('pos', { q: c.name }); };
 }
 document.addEventListener('click', (e) => {
   const r = e.target.closest && e.target.closest('[data-rcv]');
@@ -522,7 +522,7 @@ VIEWS.dashboard = async (main) => {
     <div class="kpi"><div class="l">Hoa hồng tháng (tạm tính)</div><div class="v">${money(mineMonth ? mineMonth.total_commission : 0)}</div></div>`;
   const rc = d.reminder_counts;
   main.innerHTML = header(`Chào ${S.me.full_name}`, `Hôm nay ${dmy(d.today)}`,
-    `<button class="btn" data-goto2="attendance">🕘 Chấm công</button><button class="btn" id="qAppt">+ Lịch hẹn</button><button class="btn primary" id="qVisit">💰 Thanh toán</button>`) +
+    `<button class="btn" data-goto2="attendance">🕘 Chấm công</button><button class="btn" id="qAppt">+ Lịch hẹn</button><button class="btn primary" id="qVisit">🧾 Thu ngân</button>`) +
     `<div class="grid kpis">${kpis}</div>
     <div class="grid two">
       <div class="card"><h3>Lịch hẹn hôm nay (${d.appointments.length})</h3>${apptListCompact(d.appointments)}</div>
@@ -532,7 +532,7 @@ VIEWS.dashboard = async (main) => {
       </div></div>`;
   $('#qAppt').onclick = () => apptForm({ date: d.today });
   $$('[data-goto2]', main).forEach((b) => (b.onclick = () => go(b.dataset.goto2)));
-  $('#qVisit').onclick = () => visitForm({});
+  $('#qVisit').onclick = () => go('pos');
   bindApptList(main, () => VIEWS.dashboard(main));
   // Nhắc quản lý tải bản sao lưu về máy mỗi tuần
   if (isOwner()) api('/backup-pc').then((st) => {
@@ -555,15 +555,11 @@ function apptListCompact(rows, showDate) {
   if (!rows.length) return '<div class="empty">Không có lịch hẹn</div>';
   return rows.map((a) => `<div class="list-item"><div class="time-pill">${esc(a.time)}${showDate ? `<div class="small muted">${dmy(a.date).slice(0, 5)}</div>` : ''}</div>
     <div class="appt-main"><div class="appt-head"><span class="t">${a.customer_id ? `<a href="#customer?id=${a.customer_id}">${esc(a.name)}</a>` : esc(a.name) + ' <span class="badge">khách mới</span>'}</span><span class="badge ${APPT[a.status][1]}">${APPT[a.status][0]}</span></div>
-      <div class="small muted">${a.visit_services ? esc(a.visit_services) : svcWithPrice(a.service)}${a.staff_name ? ' · ' + esc(a.staff_name) : ''}${a.assistant_id ? ' + phụ ' + esc(staffName(a.assistant_id)) : ''}${a.phone ? ' · ' + telLinks(a.phone) : ''}${a.taken_by_name ? ` · <span title="Người nhận lịch">📝 ${esc(a.taken_by_name)}</span>` : ''}</div>
-      ${a.visit_id && a.visit_total != null ? (a.pay_note === 'Chưa thanh toán' ? `<div class="small"><b style="color:var(--bad)">⚠ Đã làm, khách chưa trả ${money(a.visit_total)}</b> · <a href="#" data-rcpt="${a.visit_id}">Hóa đơn</a></div>${isOwner() ? `<div class="row" style="margin-top:4px">${S.settings.payment_methods.slice(0, 3).map((m) => `<button class="btn sm" data-apaid="${a.id}" data-m="${esc(m)}">Đã thu: ${esc(m)}</button>`).join('')}</div>` : ''}`
-        : `<div class="small"><b style="color:var(--ok)">✓ Đã thu ${money(a.visit_total)}</b>${a.pay_note ? ' · ' + esc(a.pay_note) : ''} · <a href="#" data-rcpt="${a.visit_id}">Hóa đơn</a></div>`)
-        : a.service && estTotal(a.service) && !['cancelled', 'noshow'].includes(a.status) ? `<div class="small">Dự kiến: <b>${money(estTotal(a.service))}</b></div>` : ''}
+      <div class="small muted">${esc(a.visit_services || a.service || '')}${a.staff_name ? ' · ' + esc(a.staff_name) : ''}${a.assistant_id ? ' + phụ ' + esc(staffName(a.assistant_id)) : ''}${a.phone ? ' · ' + telLinks(a.phone) : ''}${a.taken_by_name ? ` · <span title="Người nhận lịch">📝 ${esc(a.taken_by_name)}</span>` : ''}</div>
+      ${a.visit_id ? `<div class="small">${a.pay_note === 'Chưa thanh toán' ? '<span class="badge bad">Khách chưa trả</span>' : '<span class="badge ok">✓ Đã thanh toán</span>'} <a href="#" data-rcpt="${a.visit_id}">${esc(a.visit_code || 'Hóa đơn')}</a></div>` : ''}
       ${noteShort(a) ? `<div class="small muted appt-note" title="Bấm để xem đủ" onclick="this.classList.toggle('open')">📒 ${esc(noteShort(a))}</div>` : ''}
-      ${a.pay_note && a.status !== 'cancelled' && !(a.visit_id && a.visit_total != null) ? `<div class="small"><span class="badge ${a.pay_note === 'Chưa thanh toán' ? 'bad' : 'ok'}">${a.pay_note === 'Chưa thanh toán' ? '⚠ Chưa thanh toán' : '💵 ' + esc(a.pay_note)}</span></div>` : ''}
       ${a.cancel_reason && ['cancelled', 'noshow'].includes(a.status) ? `<div class="small" style="color:var(--bad)">Lý do: ${esc(a.cancel_reason)}</div>` : ''}
       <div class="appt-acts">
-      ${['booked', 'arrived'].includes(a.status) ? `<button class="btn sm primary" data-avisit="${a.id}">Thu tiền</button>` : ''}
       ${a.status === 'booked' ? `<button class="btn sm" data-ast="arrived" data-id="${a.id}">Đã đến</button>` : ''}
       ${['booked', 'arrived'].includes(a.status) ? `<button class="btn sm" data-aedit="${a.id}">Sửa lịch</button><button class="btn sm" data-acancel="${a.id}">Hủy</button>` : ''}
       ${a.grp ? `<button class="btn sm" data-agrp="${a.id}" title="Xem cả nhà / người đi cùng trong ngày">👨‍👩‍👧 ${a.grp}</button>` : ''}
@@ -719,6 +715,7 @@ VIEWS.pos = async (main) => {
     }, 300);
   };
   $('#pq').oninput = applyF;
+  if (S.params.q) { $('#pq').value = S.params.q; applyF(); }
   $$('[data-debt]', main).forEach((b) => (b.onclick = () => guard(b, async () => { const x = await api('/pos/debt/' + b.dataset.debt, { method: 'POST', body: { method: b.dataset.m } }); toast(`Đã thu nợ ${money(x.amount)} (${b.dataset.m})`); reload(); })));
   $$('[data-pst]', main).forEach((b) => (b.onclick = () => { pst = b.dataset.pst; $$('[data-pst]', main).forEach((x) => x.classList.toggle('on', x === b)); applyF(); }));
   $$('[data-vw]', main).forEach((b) => (b.onclick = () => guard(b, async () => { if (isOwner()) visitForm(await api('/visits/' + b.dataset.vw), reload); else showReceipt(Number(b.dataset.vw)); })));
@@ -880,7 +877,7 @@ VIEWS.appointments = async (main) => {
   } else {
     const sc = await api('/schedule?date=' + date);
     main.innerHTML = top + daySum(sc.appointments, sc.visits, sc.money) + `<div class="card grid-card">${scheduleGrid(sc)}</div>
-      <div class="small muted" style="margin:0 4px 12px">Bấm ô trống để đặt lịch · bấm lịch để Thu tiền / Sửa / Hủy. <span class="chip-k brand">Đã đặt</span> <span class="chip-k warn">Đã đến</span> <span class="chip-k ok">Đã làm</span> <span class="chip-k help">↪ Làm/phụ trong phiếu người khác</span> <span class="chip-k off">Nghỉ</span></div>`;
+      <div class="small muted" style="margin:0 4px 12px">Bấm ô trống để đặt lịch · bấm lịch để Sửa / Hủy. Tính tiền ở 🧾 Thu ngân. <span class="chip-k brand">Đã đặt</span> <span class="chip-k warn">Đã đến</span> <span class="chip-k ok">Đã làm</span> <span class="chip-k help">↪ Làm/phụ trong phiếu người khác</span> <span class="chip-k off">Nghỉ</span></div>`;
     $$('[data-slot]', main).forEach((td) => (td.onclick = (e) => {
       if (e.target.closest('[data-ap],[data-vv]')) return;
       const [time, staff] = td.dataset.slot.split('|');
@@ -905,10 +902,10 @@ function visitChipLine(v) {
     <div class="small muted">${esc(v.services || '')} · ${esc(staffName(v.main_staff_id))}${v.assistant_id ? ' + ' + esc(staffName(v.assistant_id)) : ''}</div></div>
     <div style="text-align:right">${v.total != null ? `<b>${money(v.total)}</b><br>` : ''}<span class="badge ok">Đã làm</span></div></div>`;
 }
-const evMoney = (a) => a.visit_id && a.v_live ? `<div class="small"><a href="#" data-rcv="${a.visit_id}" title="Xem hóa đơn"><b>✓ ${a.visit_total != null ? money(a.visit_total) : 'Đã thu'}</b> ${esc(a.visit_code || '')}</a></div>`
-  : !['cancelled', 'noshow'].includes(a.status) && estTotal(a.service) ? `<div class="small">~${money(estTotal(a.service))}</div>` : '';
+const evMoney = (a) => a.visit_id && a.v_live ? `<div class="small"><a href="#" data-rcv="${a.visit_id}" title="Xem hóa đơn">✓ ${esc(a.visit_code || 'đã thanh toán')}</a></div>` : '';
 // Tổng tiền trong ngày: đã thu (lượt đã lưu) + còn dự kiến (lịch chưa thu)
 function daySum(appts, visits, M) {
+  return ''; // Vinh 03/12: Lịch hẹn chỉ là lịch, KHÔNG hiện tiền – tổng tiền xem ở 🧾 Thu ngân
   const est = appts.filter((a) => ['booked', 'arrived'].includes(a.status) && !a.visit_id).reduce((t, a) => t + estTotal(a.service), 0);
   if (M) return dayMoneyCard(M, est);
   const got = appts.reduce((t, a) => t + (a.visit_id ? Number(a.visit_total || 0) : 0), 0) + visits.reduce((t, v) => t + Number(v.total || 0), 0);
@@ -969,7 +966,7 @@ function scheduleGrid(sc) {
       const vs = sc.visits.filter((v) => v.main_staff_id === c.id && slot(toMin(v.time)) === t);
       const hs = helps.filter((h) => h.staff_id === c.id && slot(toMin(h.time)) === t);
       const off = c.id && offOf(c.id, t);
-      const inner = ap.map((a) => `<div class="ev ${a.status}" data-ap="${a.id}"><b>${esc(a.time)}</b> ${esc(a.name)}${a.grp ? ` <span title="Đi cùng người nhà: ${a.grp} người">👨‍👩‍👧</span>` : ''}${a.visit_services || a.service ? `<div class="small">${a.visit_services ? esc(a.visit_services) : svcWithPrice(a.service)}</div>` : ''}${evMoney(a)}</div>`).join('')
+      const inner = ap.map((a) => `<div class="ev ${a.status}" data-ap="${a.id}"><b>${esc(a.time)}</b> ${esc(a.name)}${a.grp ? ` <span title="Đi cùng người nhà: ${a.grp} người">👨‍👩‍👧</span>` : ''}${a.visit_services || a.service ? `<div class="small">${esc(a.visit_services || a.service)}</div>` : ''}${evMoney(a)}</div>`).join('')
         + vs.map((v) => `<div class="ev done" data-vv="${v.customer_id}"><b>✓ ${esc(v.time || '')}</b> ${esc(v.customer_name)}<div class="small">${esc(v.services || '')}</div>${v.total != null ? `<div class="small"><b>${money(v.total)}</b></div>` : ''}</div>`).join('')
         + hs.map((h) => `<div class="ev help" data-vv="${h.customer_id}" title="Dòng dịch vụ trong phiếu của ${esc(staffName(h.main_staff_id))} – tiền tính ở phiếu đó"><b>↪ ${esc(h.time || '')}</b> ${esc(h.customer_name)}<div class="small">${esc(h.lines.join(' + '))}</div><div class="small muted">phiếu của ${esc(staffName(h.main_staff_id))}</div></div>`).join('');
       return `<td class="${off ? 'offc' : ''} ${c.id === S.me.id ? 'me' : ''}" data-slot="${fromMin(t)}|${c.id}">${inner || (off ? '<span class="small">Nghỉ</span>' : '')}</td>`;
@@ -1018,10 +1015,9 @@ function apptForm(a = {}, after, onSaved) {
     <div class="full"><label>Dịch vụ dự kiến (chọn được nhiều)</label><div id="svcChips" class="chips"></div>
       <div class="row"><div style="flex:1;min-width:200px" id="aSvcS"></div><select id="svcAdd" style="flex:1"><option value="">+ Thêm dịch vụ…</option>${S.groups.map((g) => `<optgroup label="${esc(g)}">${S.services.filter((x) => x.active && x.grp === g).map((x) => `<option>${esc(x.name)}</option>`).join('')}</optgroup>`).join('')}</select></div>
       <input type="hidden" name="service" value="${esc(a.service || '')}"></div>
-    ${isEdit ? `<div class="full"><label>Trạng thái</label><select name="status">${Object.entries(APPT).map(([k, v]) => `<option value="${k}" ${a.status === k ? 'selected' : ''}>${v[0]}</option>`).join('')}</select></div>` : ''}
+    ${isEdit ? `<div class="full"><label>Trạng thái</label><select name="status">${Object.entries(APPT).filter(([k]) => k !== 'done' || a.status === 'done').map(([k, v]) => `<option value="${k}" ${a.status === k ? 'selected' : ''}>${v[0]}</option>`).join('')}</select></div>` : ''}
     <div class="full"><label>Ghi chú</label><textarea name="note">${esc(a.note || '')}</textarea></div></div>
-    ${isEdit && !a.visit_id ? '<div class="full small muted">💡 Chọn trạng thái <b>Hoàn thành</b> rồi Lưu (hoặc bấm <b>💰 Thu tiền</b>) → phiếu thu mở sẵn dịch vụ + giá, lưu là tự vào doanh số.</div>' : ''}
-    <div class="err"></div><div class="modal-foot">${isEdit && !a.visit_id && !['cancelled', 'noshow'].includes(a.status) ? '<button type="button" class="btn" id="afPay">💰 Thu tiền</button><span class="spacer"></span>' : ''}<button type="button" class="btn" onclick="closeModal()">Hủy</button><button class="btn primary">Lưu lịch hẹn</button></div></form>`);
+    <div class="err"></div><div class="modal-foot"><button type="button" class="btn" onclick="closeModal()">Hủy</button><button class="btn primary">Lưu lịch hẹn</button></div></form>`);
   bindPicker($('#af'), async (cid) => {
     const st = $('#af [name=staff_id]');
     if (st.value) return;
@@ -1053,7 +1049,7 @@ function apptForm(a = {}, after, onSaved) {
     e.preventDefault();
     const btn = $('#af button.primary');
     guard(btn, async () => {
-      await saveAppt(body0().status === 'done' && !a.visit_id);
+      await saveAppt(false);
     });
   };
   const body0 = () => formData($('#af'));
@@ -1421,7 +1417,7 @@ VIEWS.customer = async (main) => {
   const tab = S.params.tab || 'visits';
   const activeCards = c.cards.filter((x) => x.status === 'active');
   main.innerHTML = header(c.name, `${esc(c.code)} · ${telLinks(c.phone)}${c.relation ? ' · ' + esc(c.relation) : ''}`,
-    `<button class="btn" id="eC">Sửa</button><button class="btn" id="aC">Đặt lịch</button><button class="btn" id="sC">Bán thẻ</button><button class="btn primary" id="vC">💰 Thanh toán</button>`) +
+    `<button class="btn" id="eC">Sửa</button><button class="btn" id="aC">Đặt lịch</button><button class="btn" id="sC">Bán thẻ</button><button class="btn primary" id="vC">🧾 Thu ngân</button>`) +
     `<div class="grid two"><div class="card">
       <div class="stat-line"><span class="muted">Thợ phụ trách</span><b>${c.staff_name ? esc(c.staff_name) : '<span class="badge warn">chưa giao</span>'}</b></div>
       <div class="stat-line"><span class="muted">Số lượt</span><b>${c.stats.visits}</b></div>
@@ -1455,7 +1451,7 @@ VIEWS.customer = async (main) => {
   $$('[data-funlink]').forEach((b) => (b.onclick = async () => { if (!confirm('Gỡ người này khỏi nhóm người nhà?')) return; try { await api(`/customers/${b.dataset.funlink}/family`, { method: 'DELETE' }); reload(); } catch (e) { toast(e.message); } }));
   $('#aC').onclick = () => apptForm({ customer_id: c.id, customer_code: c.code, name: c.name }, reload);
   $('#sC').onclick = () => cardForm(c, reload);
-  $('#vC').onclick = () => visitForm({ customer_id: c.id, customer: c }, reload);
+  $('#vC').onclick = () => go('pos', { q: c.name });
   const body = $('#tabBody');
   if (tab === 'visits') {
     body.innerHTML = c.visits.length ? c.visits.map((v) => visitBlock(v, c.photos)).join('') : '<div class="empty">Chưa có lượt làm</div>';
@@ -1591,14 +1587,15 @@ async function visitForm(v = {}, after) {
     items = splitSvc(v.service).map((n) => { const g = findSvc(n); return g ? { service_id: g.id, price: g.price } : { service_id: '', name: n, price: '' }; });
     if (!items.length) items = [{ service_id: '', price: '' }];
   }
+  // Phụ chung cả phiếu (hóa đơn cũ / lịch hẹn) → ghi thẳng vào từng dòng chưa có phụ riêng; phiếu không còn ô phụ chung
+  if (v.assistant_id) items.forEach((it) => { if (it.assistant_id === '' || it.assistant_id == null) it.assistant_id = Number(v.assistant_id); });
   const custSel = v.customer || (v.customer_id ? { id: v.customer_id, code: v.customer_code || '', name: v.customer_name || '' } : null);
   openModal(isEdit ? `Sửa hóa đơn ${v.code}` : '💰 Thanh toán', `<form id="vf"><div class="form-grid">
     <div class="full"><label>Khách hàng *</label>${customerPicker('customer_id', custSel)}</div>
     <div><label>Ngày</label><input type="date" name="date" value="${v.date || S.today}" ${!isMgr() ? 'readonly' : ''}></div>
     <div><label>Giờ</label><input type="time" name="time" value="${v.time || new Date().toTimeString().slice(0, 5)}"></div>
-    <div><label>Thợ chính (người làm) *</label><select name="main_staff_id" required>${staffOptions(v.main_staff_id || (!isMgr() ? S.me.id : null))}</select></div>
-    <div><label>Người phụ (cả phiếu)</label><select name="assistant_id">${staffOptions(v.assistant_id, 'Không có')}</select></div>
-    <div class="full"><label>Dịch vụ / sản phẩm bán (giá sửa được)</label><div id="items"></div><div class="row"><div style="flex:1;min-width:200px" id="vSvcS"></div><button type="button" class="btn sm" id="addItem">+ Thêm dòng</button><button type="button" class="btn sm" id="scanItem">📷 Quét SP bán</button></div>
+    <div><label>Người nhận khách *</label><select name="main_staff_id" required>${staffOptions(v.main_staff_id || (!isMgr() ? S.me.id : null))}</select><input type="hidden" name="assistant_id" value=""></div>
+    <div class="full"><label>Dịch vụ – mỗi dòng chọn <b>ai làm chính</b> và <b>ai phụ</b> (hoa hồng tính theo từng dòng)</label><div id="items"></div><div class="small who-did" id="whoDid"></div><div class="row"><div style="flex:1;min-width:200px" id="vSvcS"></div><button type="button" class="btn sm" id="addItem">+ Thêm dòng</button><button type="button" class="btn sm" id="scanItem">📷 Quét SP bán</button></div>
       ${S.materials.some((m) => m.kind === 'retail') ? `<div class="prd-box"><input id="vPrdQ" placeholder="🛍 Bán sản phẩm: gõ tên / mã (vd: reuzel, sáp, gel…)" autocomplete="off"><div id="vPrdL" class="prd-list hidden"></div></div>` : ''}</div>
     ${S.materials.some((m) => m.kind === 'service') ? `<div class="full"><label>🧪 Hóa chất đã dùng (ghi để tính giá cốt, trừ kho)</label><div id="used"></div>
       <div class="row"><button type="button" class="btn sm" id="addUsed">+ Thêm hóa chất</button><button type="button" class="btn sm" id="recipeFill">↻ Lấy theo định mức dịch vụ</button><button type="button" class="btn sm" id="formulaFill">🧪 Tính từ công thức</button></div></div>` : ''}
@@ -1675,12 +1672,12 @@ async function visitForm(v = {}, after) {
   const renderItems = () => {
     $('#items').innerHTML = items.map((it, i) => `<div class="item-row"><select data-i="${i}" class="isvc">${svcOpts(it.service_id).replace(it.material_id ? `value="m${it.material_id}"` : '\u0000', `value="m${it.material_id}" selected`)}${!it.service_id && !it.material_id && it.name ? `<option selected value="">${esc(it.name)}</option>` : ''}</select>
       ${it.material_id ? `<input type="number" data-i="${i}" class="iqty" min="1" step="1" value="${it.qty || 1}" title="Số lượng" style="width:64px">${(() => { const m = matById(it.material_id); return m && m.stock != null ? `<span class="small nowrap ${m.stock - (it.qty || 1) < 0 ? 'bad-t' : 'muted'}" title="Số còn trong kho">còn ${m.stock}</span>` : ''; })()}` : ''}
-      <select data-i="${i}" class="istaff" title="Thợ làm dòng này (hoa hồng dịch vụ tính cho người này)"><option value="">Chính: ${esc(hdrName(f.main_staff_id.value) || 'thợ chính')}</option>${activeStaff().filter((s) => String(s.id) !== String(f.main_staff_id.value)).map((s) => `<option value="${s.id}" ${Number(it.staff_id) === s.id ? 'selected' : ''}>Chính: ${esc(s.full_name)}</option>`).join('')}</select>
+      <select data-i="${i}" class="istaff" title="Thợ làm dòng này (hoa hồng dịch vụ tính cho người này)"><option value="">Chính: ${esc(hdrName(f.main_staff_id.value) || '?')}</option>${activeStaff().filter((s) => String(s.id) !== String(f.main_staff_id.value)).map((s) => `<option value="${s.id}" ${Number(it.staff_id) === s.id ? 'selected' : ''}>Chính: ${esc(s.full_name)}</option>`).join('')}</select>
       <select data-i="${i}" class="iasst" title="Người phụ của dòng này (hoa hồng phụ tính cho người này)"><option value="">Phụ: ${esc(hdrName(f.assistant_id.value) || 'không có')}</option>${f.assistant_id.value ? `<option value="0" ${it.assistant_id === 0 || it.assistant_id === '0' ? 'selected' : ''}>Phụ: không có</option>` : ''}${activeStaff().filter((s) => String(s.id) !== String(f.assistant_id.value) && String(s.id) !== String(it.staff_id || f.main_staff_id.value)).map((s) => `<option value="${s.id}" ${Number(it.assistant_id) === s.id ? 'selected' : ''}>Phụ: ${esc(s.full_name)}</option>`).join('')}</select>
       <input type="number" data-i="${i}" class="iprice" min="0" step="1000" value="${it.price ?? ''}" placeholder="Giá"><button type="button" class="icon-btn" data-rm="${i}">×</button></div>`).join('');
     // Chọn tay ở dòng → ghi cứng người đó (kể cả chọn trùng thợ chính / người phụ ở trên), không nhảy theo ô trên nữa
     $$('.istaff', f).forEach((s) => (s.onchange = () => { const it = items[s.dataset.i]; it.staff_id = s.value || f.main_staff_id.value; if (String(it.assistant_id) === String(it.staff_id)) it.assistant_id = 0; renderItems(); }));
-    $$('.iasst', f).forEach((s) => (s.onchange = () => { items[s.dataset.i].assistant_id = s.value === '' ? (f.assistant_id.value || 0) : s.value; }));
+    $$('.iasst', f).forEach((s) => (s.onchange = () => { items[s.dataset.i].assistant_id = s.value === '' ? (f.assistant_id.value || 0) : s.value; renderItems(); }));
     $$('.isvc', f).forEach((s) => (s.onchange = () => {
       const o = s.selectedOptions[0], price = o && o.dataset.price ? Number(o.dataset.price) : '';
       const who = items[s.dataset.i] ? items[s.dataset.i].staff_id : '', asst = items[s.dataset.i] ? items[s.dataset.i].assistant_id : '';
@@ -1691,6 +1688,17 @@ async function visitForm(v = {}, after) {
     $$('.iqty', f).forEach((q) => (q.oninput = () => { const it = items[q.dataset.i]; const m = matById(it.material_id); it.qty = Math.max(1, Number(q.value) || 1); if (m && m.sell_price) { it.price = m.sell_price * it.qty; $(`.iprice[data-i="${q.dataset.i}"]`, f).value = it.price; } calc(); }));
     $$('.iprice', f).forEach((p) => (p.oninput = () => { items[p.dataset.i].price = p.value; calc(); }));
     $$('[data-rm]', f).forEach((b) => (b.onclick = () => { items.splice(b.dataset.rm, 1); if (!items.length) items.push({ service_id: '', price: '' }); renderItems(); }));
+    // Tóm tắt ai làm gì → nhìn 1 dòng là biết hoa hồng về ai
+    const who = new Map();
+    items.forEach((it) => {
+      const nm = it.service_id ? (S.services.find((x) => x.id === Number(it.service_id)) || {}).name : it.material_id ? (matById(it.material_id) || {}).name : it.name;
+      if (!nm) return;
+      const short = String(nm).split(' – ')[0];
+      const add = (id, role) => { const n = hdrName(id); if (!n) return; if (!who.has(n)) who.set(n, []); who.get(n).push(short + (role ? ' (phụ)' : '')); };
+      add(it.staff_id || f.main_staff_id.value, 0);
+      if (it.assistant_id && Number(it.assistant_id) > 0) add(it.assistant_id, 1);
+    });
+    $('#whoDid').innerHTML = who.size ? '👥 ' + [...who].map(([n, l]) => `<b>${esc(n)}</b>: ${esc(l.join(', '))}`).join(' · ') : '';
     calc();
   };
   const calc = () => {
