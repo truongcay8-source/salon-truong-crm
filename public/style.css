@@ -438,3 +438,4 @@ table.fin tr.big td{font-size:1.1em}
 :root[data-theme="dark"] .card-ban { background: #14263a; border-color: #2a4a72; }
 .who-did{margin:4px 0 6px;padding:6px 8px;border-radius:8px;background:var(--soft,#f6f1ea)}
 .who-did:empty{display:none}
+.today-pick{margin-top:6px}.today-pick .chips{margin-top:4px}.today-pick .chip.done{opacity:.55}.cust-edit{margin-top:6px}.cust-edit summary{cursor:pointer}

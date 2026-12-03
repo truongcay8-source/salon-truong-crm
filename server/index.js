@@ -392,6 +392,22 @@ app.put('/api/customers/:id', (req, res) => {
   audit(req.user.id, 'update_customer', 'customer', id, { changes: changed });
   res.json({ ok: true });
 });
+// Sửa nhanh tên + SĐT ngay trên phiếu thu (ai cũng làm được). SĐT đã là của khách khác → báo, không tạo trùng
+app.post('/api/customers/:id/contact', (req, res) => {
+  const id = int(req.params.id);
+  const before = db.prepare('SELECT * FROM customers WHERE id=? AND deleted=0').get(id);
+  if (!before) throw new HttpError(404, 'Không tìm thấy khách');
+  const name = str(req.body.name) || before.name;
+  const phone = 'phone' in req.body ? L.normPhone(req.body.phone) : before.phone;
+  if (phone && !/^0\d{9,10}$/.test(phone)) throw bad('Số điện thoại không hợp lệ');
+  if (phone) {
+    const dup = db.prepare('SELECT id, code, name FROM customers WHERE phone=? AND id<>? AND deleted=0').get(phone, id);
+    if (dup) return res.status(409).json({ error: `SĐT này đã là của khách ${dup.name} (${dup.code}). Chọn khách đó thay vì sửa.`, dup });
+  }
+  db.prepare('UPDATE customers SET name=?, phone=? WHERE id=?').run(name, phone || null, id);
+  audit(req.user.id, 'update_customer', 'customer', id, { changes: { name: [before.name, name], phone: [before.phone, phone] }, via: 'phiếu thu' });
+  res.json({ id, code: before.code, name, phone });
+});
 // Thông tin nhanh khi chọn khách ở phiếu thu / đặt lịch: thợ phụ trách, công thức, lưu ý tóc
 app.get('/api/customers/:id/brief', (req, res) => {
   const c = db.prepare(`SELECT c.id, c.code, c.name, c.staff_id, c.formula, c.formula_at, c.hair_notes, s.full_name staff_name, f.full_name formula_by_name

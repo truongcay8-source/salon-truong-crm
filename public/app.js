@@ -1591,7 +1591,7 @@ async function visitForm(v = {}, after) {
   if (v.assistant_id) items.forEach((it) => { if (it.assistant_id === '' || it.assistant_id == null) it.assistant_id = Number(v.assistant_id); });
   const custSel = v.customer || (v.customer_id ? { id: v.customer_id, code: v.customer_code || '', name: v.customer_name || '' } : null);
   openModal(isEdit ? `Sửa hóa đơn ${v.code}` : '💰 Thanh toán', `<form id="vf"><div class="form-grid">
-    <div class="full"><label>Khách hàng *</label>${customerPicker('customer_id', custSel)}</div>
+    <div class="full"><label>Khách hàng *</label>${customerPicker('customer_id', custSel)}<div id="todayPick" class="today-pick"></div><div id="custEdit"></div></div>
     <div><label>Ngày</label><input type="date" name="date" value="${v.date || S.today}" ${!isMgr() ? 'readonly' : ''}></div>
     <div><label>Giờ</label><input type="time" name="time" value="${v.time || new Date().toTimeString().slice(0, 5)}"></div>
     <div><label>Người nhận khách *</label><select name="main_staff_id" required>${staffOptions(v.main_staff_id || (!isMgr() ? S.me.id : null))}</select><input type="hidden" name="assistant_id" value=""></div>
@@ -1859,7 +1859,45 @@ async function visitForm(v = {}, after) {
   };
   { let ft; f.formula.addEventListener('input', () => { clearTimeout(ft); ft = setTimeout(() => applyFormula(false), 500); }); }
   if (f.formula.value.trim()) applyFormula(false);
-  bindPicker(f, (cid) => { loadCards(cid); showBrief(cid); });
+  bindPicker(f, (cid) => { loadCards(cid); showBrief(cid); custEdit(cid); });
+  // Vinh 03/12: gợi ý nhanh khách đặt lịch trong ngày (bấm là chọn) + sửa tên / thêm SĐT ngay trên phiếu
+  const pickCust = (c) => {
+    f.customer_id.value = c.id; $('.pick-q', f).value = (c.code ? c.code + ' – ' : '') + c.name;
+    loadCards(c.id); showBrief(c.id); custEdit(c.id);
+  };
+  async function custEdit(cid) {
+    const box = $('#custEdit'); if (!box || !cid) return;
+    const c = await api('/customers/' + cid).catch(() => null); if (!c) return;
+    box.innerHTML = `<details class="cust-edit" ${c.phone ? '' : 'open'}><summary class="small">✏️ Sửa tên / SĐT khách${c.phone ? '' : ' <b class="warn-t">· chưa có SĐT</b>'}</summary>
+      <div class="row" style="gap:6px;margin-top:6px"><input id="ceN" value="${esc(c.name || '')}" placeholder="Tên khách" style="flex:1;min-width:140px"><input id="ceP" value="${esc(c.phone || '')}" inputmode="tel" placeholder="SĐT" style="flex:1;min-width:120px">
+      <button type="button" class="btn sm primary" id="ceS">Lưu</button></div><div class="small" id="ceMsg"></div></details>`;
+    $('#ceS').onclick = () => guard($('#ceS'), async () => {
+      try {
+        const r = await api(`/customers/${cid}/contact`, { method: 'POST', body: { name: $('#ceN').value, phone: $('#ceP').value } });
+        $('.pick-q', f).value = (r.code ? r.code + ' – ' : '') + r.name; toast('Đã lưu tên / SĐT khách'); custEdit(cid);
+      } catch (er) {
+        if (er.data && er.data.dup) { $('#ceMsg').innerHTML = `<span class="warn-t">${esc(er.message)}</span> <button type="button" class="btn sm" id="ceD">Chọn ${esc(er.data.dup.name)}</button>`; $('#ceD').onclick = () => pickCust(er.data.dup); }
+        else throw er;
+      }
+    });
+  }
+  (async () => {
+    const box = $('#todayPick'); if (!box || isEdit) return;
+    const day = f.date.value || S.today;
+    const list = (await api(`/appointments?from=${day}&to=${day}`).catch(() => [])).filter((a) => !['cancelled', 'noshow'].includes(a.status));
+    if (!list.length) return;
+    box.innerHTML = `<div class="small muted">📅 Khách đặt lịch hôm nay – bấm để chọn:</div><div class="chips">${list.map((a) => `<button type="button" class="chip ${a.visit_id ? 'done' : ''}" data-tp="${a.id}" title="${esc(a.service || '')}">${esc(a.time || '')} ${esc(a.name || 'Khách')}${a.staff_name ? ' · ' + esc(a.staff_name) : ''}${a.visit_id ? ' ✓' : ''}</button>`).join('')}</div>`;
+    $$('[data-tp]', box).forEach((b) => (b.onclick = () => guard(b, async () => {
+      const a = list.find((x) => x.id === Number(b.dataset.tp));
+      if (a.visit_id && !confirm(`${a.name} đã có hóa đơn ${a.visit_code || ''} hôm nay. Vẫn chọn khách này?`)) return;
+      let c = a.customer_id ? { id: a.customer_id, code: a.customer_code || '', name: a.name } : await api(`/appointments/${a.id}/customer`, { method: 'POST' });
+      pickCust(c);
+      if (a.staff_id && !items.some((i) => i.service_id || i.material_id)) { f.main_staff_id.value = a.staff_id; f.main_staff_id.dispatchEvent(new Event('change')); }
+      if (!items.some((i) => i.service_id || i.material_id) && a.service) { items = splitSvc(a.service).map((n) => { const g = findSvc(n); return g ? { service_id: g.id, price: g.price } : { service_id: '', name: n, price: '' }; }); if (!items.length) items = [{ service_id: '', price: '' }]; renderItems(); }
+      $$('[data-tp]', box).forEach((x) => x.classList.toggle('on', x === b));
+    })));
+  })();
+  if (f.customer_id.value) custEdit(Number(f.customer_id.value));
   showBrief(custSel && custSel.id);
   $('#addItem').onclick = () => { items.push({ service_id: '', price: '' }); renderItems(); };
   // Quét mã sản phẩm bán lẻ → thêm dòng (quét lại cùng SP = tăng số lượng)
