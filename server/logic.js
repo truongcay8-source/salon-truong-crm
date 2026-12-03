@@ -329,6 +329,29 @@ function saveVisit(input, user, existing, opts = {}) {
   return tx();
 }
 
+// Vinh 03/12: phụ thu tính theo TỪNG DÒNG dịch vụ (chia theo giá dòng, không tính dòng bán sản phẩm),
+// phần thợ của dòng nào thì thợ chính + phụ CỦA DÒNG ĐÓ chia (có phụ thì chia đôi) – không dồn cho người nhận khách.
+function lineSurcharge(v, items) {
+  const out = new Map();
+  if (!(v.surcharge > 0) || !items.length) return out;
+  const svc = items.filter((i) => i.grp !== 'Bán sản phẩm');
+  const base = svc.length ? svc : items;
+  const sumP = base.reduce((a, i) => a + (Number(i.price) || 0), 0);
+  const staffAll = surchargeSplit(v.surcharge, false).main;
+  let leftFull = v.surcharge, leftStaff = staffAll;
+  base.forEach((i, k) => {
+    const last = k === base.length - 1;
+    const w = sumP > 0 ? (Number(i.price) || 0) / sumP : 1 / base.length;
+    const full = last ? leftFull : Math.round(v.surcharge * w);
+    const staff = last ? leftStaff : Math.round(staffAll * w);
+    leftFull -= full; leftStaff -= staff;
+    const doer = i.staff_id || v.main_staff_id;
+    const helper = i.assistant_id > 0 ? i.assistant_id : i.assistant_id === 0 ? null : v.assistant_id;
+    const assist = helper && helper !== doer ? Math.floor(staff / 2) : 0;
+    out.set(i.id, { full, staff, doer, doer_sc: staff - assist, helper: assist ? helper : null, asst_sc: assist });
+  });
+  return out;
+}
 // Phụ thu: cửa hàng giữ surcharge_salon_rate (mặc định 33%), phần còn lại cho thợ làm lượt: có người phụ thì chia đôi
 function surchargeSplit(surcharge, hasAssistant) {
   if (!(surcharge > 0)) return { salon: 0, main: 0, assist: 0 };
@@ -404,6 +427,10 @@ function salesReport(from, to, user) {
   const late = db.prepare("SELECT * FROM visits WHERE status='done' AND date<? AND debt>0 AND debt_paid_at BETWEEN ? AND ?").all(from, from, to);
   const items = db.prepare(`SELECT vi.*, v.main_staff_id FROM visit_items vi JOIN visits v ON v.id=vi.visit_id
     WHERE v.status='done' AND (v.date BETWEEN ? AND ? OR (v.date<? AND v.debt>0 AND v.debt_paid_at BETWEEN ? AND ?))`).all(from, to, from, from, to);
+  const itemVisits = new Set(items.map((i) => i.visit_id));
+  const scOf = new Map(); // phụ thu từng dòng
+  { const byV = new Map(); for (const i of items) { if (!byV.has(i.visit_id)) byV.set(i.visit_id, []); byV.get(i.visit_id).push(i); }
+    for (const v of visits.concat(late)) if (v.surcharge > 0 && byV.has(v.id)) for (const [k, x] of lineSurcharge(v, byV.get(v.id))) scOf.set(k, x); }
   const fOf = new Map();
   for (const v of visits) fOf.set(v.id, v.total > 0 ? 1 - heldAmount(v, to) / v.total : 1);
   for (const v of late) fOf.set(v.id, v.total > 0 ? Math.min(1, v.debt / v.total) : 0);
@@ -433,7 +460,7 @@ function salesReport(from, to, user) {
     const m = per.get(v.main_staff_id);
     if (m) {
       if (cur && mainDid.has(v.id)) m.main_count++;
-      m.sales += v.total * f; m.gift_sales += v.total * giftRate(v) * f; m.family_sales += v.total * famRate(v) * f; m.main_commission += (v.main_commission || 0) * f; m.surcharge_share += (v.surcharge_main || 0) * f;
+      m.sales += v.total * f; m.gift_sales += v.total * giftRate(v) * f; m.family_sales += v.total * famRate(v) * f; m.main_commission += (v.main_commission || 0) * f; if (!itemVisits.has(v.id)) m.surcharge_share += (v.surcharge_main || 0) * f;
       if (cur) m.tip += v.tip;
       const c = (cur && f < 1) || !cur ? cnameH.get(v.customer_id) || {} : null;
       if (cur && f < 1) { const amt = Math.round(v.total * (1 - f)); m.hold_sales += amt; m.hold_list.push({ id: v.id, code: v.code, date: v.date, customer_id: v.customer_id, name: c.name, phone: c.phone, amount: amt }); }
@@ -442,7 +469,7 @@ function salesReport(from, to, user) {
     const tp = cur && v.tip_private ? per.get(v.tip_private_to) : null;
     if (tp) tp.tip += v.tip_private;
     const a = per.get(v.assistant_id);
-    if (a) { if (cur) a.assist_count++; a.assist_sales += v.total * f; a.assistant_commission += (v.assistant_commission || 0) * f; a.surcharge_share += (v.surcharge_assist || 0) * f; }
+    if (a) { if (cur) a.assist_count++; a.assist_sales += v.total * f; a.assistant_commission += (v.assistant_commission || 0) * f; if (!itemVisits.has(v.id)) a.surcharge_share += (v.surcharge_assist || 0) * f; }
   }
   const helped = new Set();
   for (const i of items) {
@@ -452,6 +479,12 @@ function salesReport(from, to, user) {
     const kf = fOf.get(v.id) ?? 1;
     const f = v.subtotal > 0 ? Math.max(0, v.total - v.surcharge) / v.subtotal : 0;
     const net = Math.round(i.price * f * kf);
+    const sc = scOf.get(i.id);
+    if (sc) {
+      const d = per.get(sc.doer); if (d) d.surcharge_share += sc.doer_sc * kf;
+      const hp = sc.helper && per.get(sc.helper); if (hp) hp.surcharge_share += sc.asst_sc * kf;
+    }
+    const scFull = sc ? Math.round(sc.full * kf) : 0; // doanh số phần phụ thu của dòng → theo người làm dòng
     const g = m.by_group[i.grp] != null ? i.grp : 'Khác';
     m.by_group[g] += net;
     // Bán sản phẩm: doanh số riêng, KHÔNG tính vào DS dịch vụ / DS tính thưởng (chỉ hưởng % HH sản phẩm)
@@ -463,7 +496,7 @@ function salesReport(from, to, user) {
     if (i.staff_id && i.staff_id !== i.main_staff_id) {
       const main = per.get(i.main_staff_id);
       const fr = famRate(v);
-      if (main) { main.sales -= net; main.gift_sales -= net * gr; main.family_sales -= net * fr; }
+      if (main) { main.sales -= net + scFull; main.gift_sales -= net * gr; main.family_sales -= net * fr; }
       // Phần treo (khách chưa trả) của dòng này cũng chuyển sang người làm dòng → họ thấy để đòi
       const heldLine = inRange.has(v.id) && kf < 1 ? Math.round(i.price * f * (1 - kf)) : 0;
       if (heldLine > 0) {
@@ -473,7 +506,7 @@ function salesReport(from, to, user) {
         const e2 = m.hold_list.find((h) => h.id === v.id);
         if (e2) e2.amount += heldLine; else m.hold_list.push({ id: v.id, code: v.code, date: v.date, customer_id: v.customer_id, name: c.name, phone: c.phone, amount: heldLine });
       }
-      m.sales += net; m.gift_sales += net * gr; m.family_sales += net * fr; m.main_commission += (i.commission || 0) * kf;
+      m.sales += net + scFull; m.gift_sales += net * gr; m.family_sales += net * fr; m.main_commission += (i.commission || 0) * kf;
       if (!helped.has(v.id + ':' + i.staff_id)) { helped.add(v.id + ':' + i.staff_id); if (inRange.has(v.id)) m.main_count++; }
     }
     // Người phụ riêng của dòng
@@ -707,7 +740,7 @@ function dayMoney(date) {
   };
 }
 
-module.exports = { heldAmount, splitCommission, recalcCommissions, sameDayDupService,
+module.exports = { heldAmount, lineSurcharge, splitCommission, recalcCommissions, sameDayDupService,
   dayMoney,
   cardCommission, cardSplit,
   staffCustomerReport,

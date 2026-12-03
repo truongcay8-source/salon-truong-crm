@@ -1163,3 +1163,23 @@ test('Treo nợ: dòng do người khác làm → phần treo của dòng hiện
   assert.ok(row(s2).hold_list.some((h) => h.code === 'HOLD2' && h.amount === 800000));
   db.prepare("UPDATE visits SET status='deleted' WHERE id=?").run(id);
 });
+
+test('Phụ thu chia theo từng dòng dịch vụ: thợ chính/phụ của dòng, không dồn cho người nhận khách', () => {
+  const L = require('../server/logic');
+  const { db: d } = require('../server/db');
+  d.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES ('surcharge_salon_rate','0.33')").run();
+  const [a, b, c] = d.prepare("SELECT id FROM users WHERE role<>'owner' AND active=1 ORDER BY id LIMIT 3").all().map((u) => u.id);
+  const cu = d.prepare('SELECT id FROM customers ORDER BY id').get().id;
+  const row = (u) => L.salesReport('2024-06-01', '2024-06-30', { role: 'owner' }).rows.find((x) => x.user_id === u) || { sales: 0, surcharge_share: 0 };
+  const b0 = [a, b, c].map(row);
+  const id = d.prepare("INSERT INTO visits(code,customer_id,date,time,main_staff_id,subtotal,surcharge,discount,total,card_paid,cash_paid,payment_method,debt,main_commission,assistant_commission,tip,status,surcharge_main) VALUES ('SC1',?,'2024-06-10','19:30',?,1000000,100000,0,1100000,0,1100000,'Tiền mặt',0,0,0,0,'done',67000)").run(cu, a).lastInsertRowid;
+  d.prepare("INSERT INTO visit_items(visit_id,name,grp,price,qty,staff_id) VALUES (?,'Cắt','Cắt',200000,1,NULL)").run(id);
+  d.prepare("INSERT INTO visit_items(visit_id,name,grp,price,qty,staff_id,assistant_id) VALUES (?,'Uốn','Hóa chất',800000,1,?,?)").run(id, b, c);
+  const [ra, rb, rc] = [a, b, c].map(row);
+  assert.equal(ra.surcharge_share - b0[0].surcharge_share, 13400);
+  assert.equal(rb.surcharge_share - b0[1].surcharge_share, 26800);
+  assert.equal(rc.surcharge_share - b0[2].surcharge_share, 26800);
+  assert.equal(ra.sales - b0[0].sales, 220000, 'người nhận chỉ giữ DS + phụ thu dòng mình làm');
+  assert.equal(rb.sales - b0[1].sales, 880000);
+  d.prepare("UPDATE visits SET status='deleted' WHERE id=?").run(id);
+});
