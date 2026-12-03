@@ -654,20 +654,45 @@ app.get('/api/visits/export', OWNER, async (req, res) => {
     ws.getRow(1).font = { bold: true }; ws.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF3E6D8' } };
     ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: cols.length } }; return ws; };
   const h = mk('Hóa đơn', [['Ngày', 'date', 11], ['Giờ', 'time', 7], ['Mã HĐ', 'code', 10], ['Khách', 'customer', 22], ['SĐT', 'phone', 13], ['Dịch vụ', 'services', 40],
-    ['Thợ chính', 'main', 14], ['Thợ phụ', 'asst', 14], ['Tiền dịch vụ', 'sub', 13, 1], ['Phụ thu', 'sur', 11, 1], ['Giảm giá', 'disc', 11, 1], ['Doanh số', 'total', 13, 1],
+    ['Người nhận khách', 'main', 14], ['Ai làm (chính/phụ từng dịch vụ)', 'asst', 40], ['Tiền dịch vụ', 'sub', 13, 1], ['Phụ thu', 'sur', 11, 1], ['Giảm giá', 'disc', 11, 1], ['Doanh số', 'total', 13, 1],
     ['Trừ thẻ', 'card', 12, 1], ['Thẻ', 'card_code', 12], ['Khách trả', 'cash', 13, 1], ['Còn nợ', 'debt', 11, 1], ['Hình thức', 'method', 14], ['Tip', 'tip', 11, 1], ['Tip riêng', 'tip_p', 11, 1], ['Ghi chú', 'note', 40]]);
   const sum = { sub: 0, sur: 0, disc: 0, total: 0, card: 0, cash: 0, debt: 0, tip: 0, tip_p: 0 };
   for (const v of vs) {
     const r = { date: dmy(v.date), time: v.time || '', code: v.code, customer: v.customer_name, phone: v.customer_phone || '', services: v.items.map((i) => i.name).join(' + '),
-      main: v.main_staff_name || '', asst: v.assistant_name || '', sub: v.items.reduce((a, i) => a + i.price, 0), sur: v.surcharge || 0, disc: v.discount || 0, total: v.total,
+      main: v.main_staff_name || '', asst: v.items.map((i) => { const hp = i.assistant_id > 0 ? i.assistant_name : i.assistant_id === 0 ? '' : v.assistant_name; return `${i.name.split(' – ')[0]}: ${i.staff_name || v.main_staff_name || '?'}${hp ? ' + phụ ' + hp : ''}`; }).join(' · '), sub: v.items.reduce((a, i) => a + i.price, 0), sur: v.surcharge || 0, disc: v.discount || 0, total: v.total,
       card: v.card_paid || 0, card_code: v.card_code || '', cash: v.cash_paid || 0, debt: v.debt && !v.debt_paid_at ? v.debt : 0, method: v.payment_method || '', tip: v.tip || 0, tip_p: v.tip_private || 0,
       note: String(v.note || '').replace(/^Sổ đặt lịch: /, '') };
     for (const k of Object.keys(sum)) sum[k] += r[k] || 0;
     h.addRow(r);
   }
   const tr = h.addRow({ date: 'TỔNG', customer: vs.length + ' hóa đơn', ...sum }); tr.font = { bold: true };
-  const d = mk('Chi tiết dịch vụ', [['Ngày', 'date', 11], ['Mã HĐ', 'code', 10], ['Khách', 'customer', 22], ['Dịch vụ', 'name', 34], ['Nhóm', 'grp', 16], ['Giá', 'price', 13, 1], ['Người làm', 'staff', 14], ['Người phụ', 'asst', 14]]);
-  for (const v of vs) for (const i of v.items) d.addRow({ date: dmy(v.date), code: v.code, customer: v.customer_name, name: i.name, grp: i.grp, price: i.price, staff: i.staff_name || v.main_staff_name || '', asst: i.assistant_name || '' });
+  // Vinh 03/12: mỗi dòng dịch vụ 1 dòng Excel – thợ chính + thợ phụ CỦA DÒNG ĐÓ, doanh số / hoa hồng / phụ thu theo dòng
+  const st = getSettings(), rateA = (g) => Number(g === 'Hóa chất' ? st.assistant_rate_chem : st.assistant_rate) || 0;
+  const nameOf = (id) => (id ? (db.prepare('SELECT full_name FROM users WHERE id=?').get(id) || {}).full_name || '' : '');
+  const d = mk('Từng dịch vụ – thợ', [['Ngày', 'date', 11], ['Mã HĐ', 'code', 10], ['Khách', 'customer', 22], ['Dịch vụ', 'name', 34], ['Nhóm', 'grp', 14], ['Giá', 'price', 12, 1],
+    ['Doanh số dòng', 'net', 13, 1], ['Phụ thu dòng', 'sc', 11, 1], ['Thợ chính', 'staff', 13], ['% HH', 'rate', 7], ['HH thợ chính', 'hh', 12, 1], ['Phụ thu thợ chính', 'sc_m', 12, 1],
+    ['Thợ phụ', 'asst', 13], ['HH thợ phụ', 'hh_a', 11, 1], ['Phụ thu thợ phụ', 'sc_a', 12, 1], ['Người nhận khách', 'recv', 13]]);
+  const tot = new Map(); const T = (n) => { if (!tot.has(n)) tot.set(n, { name: n, n_main: 0, ds_main: 0, hh_main: 0, n_asst: 0, ds_asst: 0, hh_asst: 0, sc: 0 }); return tot.get(n); };
+  for (const v of vs) {
+    const f = v.subtotal > 0 ? Math.max(0, v.total - (v.surcharge || 0)) / v.subtotal : 0;
+    const scm = L.lineSurcharge(v, v.items);
+    for (const i of v.items) {
+      const doer = i.staff_name || v.main_staff_name || '';
+      const hpId = i.assistant_id > 0 ? i.assistant_id : i.assistant_id === 0 ? null : v.assistant_id;
+      const hp = hpId && hpId !== (i.staff_id || v.main_staff_id) ? i.assistant_name || nameOf(hpId) : '';
+      const net = Math.round(i.price * f), base = Math.round(i.price * f * (i.commission_rate || 0));
+      const hhA = !hp ? 0 : i.assistant_id > 0 ? i.asst_commission || 0 : (db.prepare('SELECT commission_enabled e FROM users WHERE id=?').get(hpId) || {}).e ? Math.min(Math.round(i.price * f * rateA(i.grp)), base) : 0;
+      const sc = scm.get(i.id) || { full: 0, doer_sc: 0, asst_sc: 0 };
+      d.addRow({ date: dmy(v.date), code: v.code, customer: v.customer_name, name: i.name, grp: i.grp, price: i.price, net, sc: sc.full, staff: doer, rate: i.commission_rate ? Math.round(i.commission_rate * 1000) / 10 + '%' : '',
+        hh: i.commission || 0, sc_m: sc.doer_sc, asst: hp, hh_a: hhA, sc_a: sc.asst_sc, recv: v.main_staff_name || '' });
+      const a = T(doer); a.n_main++; a.ds_main += net + sc.full; a.hh_main += i.commission || 0; a.sc += sc.doer_sc;
+      if (hp) { const b = T(hp); b.n_asst++; b.ds_asst += net; b.hh_asst += hhA; b.sc += sc.asst_sc; }
+    }
+  }
+  const s3 = mk('Tổng theo thợ', [['Thợ', 'name', 16], ['Số DV làm chính', 'n_main', 10], ['DS làm chính', 'ds_main', 14, 1], ['HH làm chính', 'hh_main', 13, 1],
+    ['Số DV làm phụ', 'n_asst', 10], ['DS làm phụ', 'ds_asst', 13, 1], ['HH làm phụ', 'hh_asst', 12, 1], ['Phụ thu được chia', 'sc', 13, 1]]);
+  for (const r of [...tot.values()].sort((x, y) => y.ds_main - x.ds_main)) s3.addRow(r);
+  s3.addRow({ name: '(HH ở đây là theo hóa đơn, chưa trừ phần khách còn nợ – số chốt lương xem ở Bảng lương)' });
   audit(req.user.id, 'export_visits', 'visit', null, { from, to, count: vs.length });
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   res.setHeader('Content-Disposition', `attachment; filename="hoa-don-${from}_${to}.xlsx"`);
