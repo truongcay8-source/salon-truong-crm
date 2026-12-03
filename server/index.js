@@ -669,18 +669,44 @@ app.get('/api/visits/export', OWNER, async (req, res) => {
     ws.columns = cols.map(([header, key, width, num]) => ({ header, key, width, style: num ? { numFmt: M } : {} }));
     ws.getRow(1).font = { bold: true }; ws.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF3E6D8' } };
     ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: cols.length } }; return ws; };
+  // Vinh 03/12: mỗi thợ 1 cột riêng – "Tên – chính" = doanh số dịch vụ người đó làm chính trong hóa đơn (gồm phụ thu dòng),
+  // "Tên – phụ" = doanh số dịch vụ người đó làm phụ. Lọc / cộng theo cột là ra số từng người.
+  const per = vs.map((v) => {
+    const f = v.subtotal > 0 ? Math.max(0, v.total - (v.surcharge || 0)) / v.subtotal : 0;
+    const scm = L.lineSurcharge(v, v.items);
+    const m = new Map(), a = new Map();
+    for (const i of v.items) {
+      const doerId = i.staff_id || v.main_staff_id;
+      const hpId = i.assistant_id > 0 ? i.assistant_id : i.assistant_id === 0 ? null : v.assistant_id;
+      const net = Math.round(i.price * f) + ((scm.get(i.id) || {}).full || 0);
+      if (doerId) m.set(doerId, (m.get(doerId) || 0) + net);
+      if (hpId && hpId !== doerId) a.set(hpId, (a.get(hpId) || 0) + Math.round(i.price * f));
+    }
+    return { m, a };
+  });
+  const staffIds = (k) => [...new Set(per.flatMap((x) => [...x[k].keys()]))];
+  const order = db.prepare('SELECT id, full_name FROM users').all().reduce((o, u) => o.set(u.id, u.full_name), new Map());
+  const byDs = (k) => staffIds(k).sort((x, y) => per.reduce((t, r) => t + (r[k].get(y) || 0), 0) - per.reduce((t, r) => t + (r[k].get(x) || 0), 0));
+  const mainIds = byDs('m'), asstIds = byDs('a');
   const h = mk('Hóa đơn', [['Ngày', 'date', 11], ['Giờ', 'time', 7], ['Mã HĐ', 'code', 10], ['Khách', 'customer', 22], ['SĐT', 'phone', 13], ['Dịch vụ', 'services', 40],
-    ['Người nhận khách', 'main', 14], ['Ai làm (chính/phụ từng dịch vụ)', 'asst', 40], ['Tiền dịch vụ', 'sub', 13, 1], ['Phụ thu', 'sur', 11, 1], ['Giảm giá', 'disc', 11, 1], ['Doanh số', 'total', 13, 1],
+    ['Người nhận khách', 'main', 14],
+    ...mainIds.map((id) => [`${order.get(id) || '?'} – chính`, 'm' + id, 13, 1]), ...asstIds.map((id) => [`${order.get(id) || '?'} – phụ`, 'a' + id, 12, 1]),
+    ['Tiền dịch vụ', 'sub', 13, 1], ['Phụ thu', 'sur', 11, 1], ['Giảm giá', 'disc', 11, 1], ['Doanh số', 'total', 13, 1],
     ['Trừ thẻ', 'card', 12, 1], ['Thẻ', 'card_code', 12], ['Khách trả', 'cash', 13, 1], ['Còn nợ', 'debt', 11, 1], ['Hình thức', 'method', 14], ['Tip', 'tip', 11, 1], ['Tip riêng', 'tip_p', 11, 1], ['Ghi chú', 'note', 40]]);
+  // Tô màu tiêu đề cột thợ cho dễ nhìn
+  mainIds.forEach((id) => { h.getColumn('m' + id).eachCell({ includeEmpty: false }, (c, n) => { if (n === 1) c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFDDEBF7' } }; }); });
+  asstIds.forEach((id) => { h.getColumn('a' + id).eachCell({ includeEmpty: false }, (c, n) => { if (n === 1) c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEAF1DD' } }; }); });
   const sum = { sub: 0, sur: 0, disc: 0, total: 0, card: 0, cash: 0, debt: 0, tip: 0, tip_p: 0 };
-  for (const v of vs) {
+  vs.forEach((v, k) => {
     const r = { date: dmy(v.date), time: v.time || '', code: v.code, customer: v.customer_name, phone: v.customer_phone || '', services: v.items.map((i) => i.name).join(' + '),
-      main: v.main_staff_name || '', asst: v.items.map((i) => { const hp = i.assistant_id > 0 ? i.assistant_name : i.assistant_id === 0 ? '' : v.assistant_name; return `${i.name.split(' – ')[0]}: ${i.staff_name || v.main_staff_name || '?'}${hp ? ' + phụ ' + hp : ''}`; }).join(' · '), sub: v.items.reduce((a, i) => a + i.price, 0), sur: v.surcharge || 0, disc: v.discount || 0, total: v.total,
+      main: v.main_staff_name || '', sub: v.items.reduce((a, i) => a + i.price, 0), sur: v.surcharge || 0, disc: v.discount || 0, total: v.total,
       card: v.card_paid || 0, card_code: v.card_code || '', cash: v.cash_paid || 0, debt: v.debt && !v.debt_paid_at ? v.debt : 0, method: v.payment_method || '', tip: v.tip || 0, tip_p: v.tip_private || 0,
       note: String(v.note || '').replace(/^Sổ đặt lịch: /, '') };
-    for (const k of Object.keys(sum)) sum[k] += r[k] || 0;
+    for (const [id, x] of per[k].m) { r['m' + id] = x; sum['m' + id] = (sum['m' + id] || 0) + x; }
+    for (const [id, x] of per[k].a) { r['a' + id] = x; sum['a' + id] = (sum['a' + id] || 0) + x; }
+    for (const key of ['sub', 'sur', 'disc', 'total', 'card', 'cash', 'debt', 'tip', 'tip_p']) sum[key] += r[key] || 0;
     h.addRow(r);
-  }
+  });
   const tr = h.addRow({ date: 'TỔNG', customer: vs.length + ' hóa đơn', ...sum }); tr.font = { bold: true };
   // Vinh 03/12: mỗi dòng dịch vụ 1 dòng Excel – thợ chính + thợ phụ CỦA DÒNG ĐÓ, doanh số / hoa hồng / phụ thu theo dòng
   const st = getSettings(), rateA = (g) => Number(g === 'Hóa chất' ? st.assistant_rate_chem : st.assistant_rate) || 0;
