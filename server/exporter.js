@@ -55,26 +55,29 @@ async function exportWorkbook({ from, to, full }) {
         amount: Math.round(i.price * f) + ((scm.get(i.id) || {}).full || 0), hh_main: i.commission || 0, hh_asst: hhA });
     }
   }
-  // Vinh 03/12: "Lượt làm" 1 dòng = 1 khách/1 hóa đơn; khách làm 3 dịch vụ → DV1 / Chính 1 / Phụ 1 / Tiền 1, DV2…, DV3… trên cùng dòng
+  // Vinh 03/12: "Lượt làm" MỖI DỊCH VỤ 1 DÒNG (khách 3 dịch vụ = 3 dòng, lặp mã HĐ/ngày/khách) → lọc/tìm "Dương" là ra đúng dòng của Dương.
+  // Tiền cả hóa đơn (doanh số HĐ, thực thu, tip…) chỉ ghi ở DÒNG ĐẦU của HĐ để cộng cột không bị trùng.
   const byV = new Map(); for (const x of lines) { if (!byV.has(x.visit_id)) byV.set(x.visit_id, []); byV.get(x.visit_id).push(x); }
-  const N = Math.max(1, ...[...byV.values()].map((a) => a.length));
-  const cols = [['Mã HĐ', 'code', 9], ['Ngày', 'date', 11], ['Giờ', 'time', 7], ['Khách', 'customer_name', 22], ['SĐT', 'phone', 13]];
-  for (let k = 1; k <= N; k++) cols.push([`DV ${k}`, 'dv' + k, 26], [`Chính ${k}`, 'c' + k, 11], [`Phụ ${k}`, 'p' + k, 11], [`Tiền ${k}`, 't' + k, 11, M]);
-  cols.push(['Doanh số HĐ', 'total', 12, M], ['Phụ thu', 'surcharge', 10, M], ['Giảm giá', 'discount', 10, M], ['Trừ thẻ', 'card_paid', 11, M], ['Thực thu', 'cash_paid', 12, M],
-    ['Hình thức TT', 'payment_method', 13], ['Tip', 'tip', 9, M], ['Người nhận khách', 'main_name', 13], ['Công thức', 'formula', 34], ['Ghi chú', 'note', 28]);
-  const lw = sheet(wb, 'Lượt làm', cols, visits.map((v) => {
-    const r = { ...v };
-    (byV.get(v.id) || []).forEach((x, k) => { r['dv' + (k + 1)] = x.service; r['c' + (k + 1)] = x.main; r['p' + (k + 1)] = x.asst; r['t' + (k + 1)] = x.amount; });
-    return r;
-  }));
-  // tô màu xen kẽ từng nhóm dịch vụ cho dễ nhìn
-  for (let k = 1; k <= N; k++) for (const key of ['dv' + k, 'c' + k, 'p' + k, 't' + k]) lw.getColumn(key).eachCell((cell, row) => { if (k % 2) cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: row === 1 ? 'FFDDEBF7' : 'FFF4F8FC' } }; });
-  // Lọc theo thợ: mỗi dịch vụ 1 dòng (lọc cột Thợ chính / Thợ phụ là ra số từng người)
-  const lf = sheet(wb, 'Lọc theo thợ', [
-    ['Ngày', 'date', 11], ['Mã HĐ', 'code', 9], ['Khách', 'customer_name', 22], ['Dịch vụ', 'service', 32], ['Nhóm', 'grp', 14],
-    ['Thợ chính', 'main', 12], ['Thợ phụ', 'asst', 12], ['Doanh số', 'amount', 12, M], ['HH thợ chính', 'hh_main', 12, M], ['HH thợ phụ', 'hh_asst', 11, M],
-  ], lines);
-  lf.addRow({ date: 'TỔNG', customer_name: lines.length + ' dịch vụ', amount: lines.reduce((a, x) => a + x.amount, 0), hh_main: lines.reduce((a, x) => a + x.hh_main, 0), hh_asst: lines.reduce((a, x) => a + x.hh_asst, 0) }).font = { bold: true };
+  const out = [];
+  for (const v of visits) {
+    const ls = byV.get(v.id) || [{}];
+    ls.forEach((x, k) => out.push({ code: v.code, date: v.date, time: v.time, customer_name: v.customer_name, phone: v.phone,
+      service: x.service || v.services || '', grp: x.grp || '', main: x.main || v.main_name || '', asst: x.asst || '', amount: x.amount ?? null, hh_main: x.hh_main ?? null, hh_asst: x.hh_asst ?? null,
+      ...(k === 0 ? { total: v.total, surcharge: v.surcharge, discount: v.discount, card_paid: v.card_paid, cash_paid: v.cash_paid, payment_method: v.payment_method, tip: v.tip,
+        main_name: v.main_name, formula: v.formula, note: v.note } : {}) }));
+  }
+  const lw = sheet(wb, 'Lượt làm', [
+    ['Mã HĐ', 'code', 9], ['Ngày', 'date', 11], ['Giờ', 'time', 7], ['Khách', 'customer_name', 22], ['SĐT', 'phone', 13],
+    ['Dịch vụ', 'service', 30], ['Nhóm', 'grp', 13], ['Thợ chính', 'main', 12], ['Thợ phụ', 'asst', 12], ['Tiền DV', 'amount', 12, M], ['HH thợ chính', 'hh_main', 12, M], ['HH thợ phụ', 'hh_asst', 11, M],
+    ['Doanh số HĐ', 'total', 12, M], ['Phụ thu', 'surcharge', 10, M], ['Giảm giá', 'discount', 10, M], ['Trừ thẻ', 'card_paid', 11, M], ['Thực thu', 'cash_paid', 12, M],
+    ['Hình thức TT', 'payment_method', 13], ['Tip', 'tip', 9, M], ['Người nhận khách', 'main_name', 13], ['Công thức', 'formula', 34], ['Ghi chú', 'note', 28],
+  ], out);
+  for (const c of ['H', 'I']) lw.getCell(c + '1').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFDDEBF7' } };
+  // kẻ đậm dòng đầu mỗi hóa đơn cho dễ thấy ranh giới
+  let prev = null;
+  lw.eachRow((row, n) => { if (n === 1) return; const c = row.getCell(1).value; if (c !== prev && prev !== null) row.border = { top: { style: 'thin', color: { argb: 'FF999999' } } }; prev = c; });
+  lw.addRow({ code: 'TỔNG', customer_name: visits.length + ' hóa đơn · ' + lines.length + ' dịch vụ', amount: lines.reduce((a, x) => a + x.amount, 0), hh_main: lines.reduce((a, x) => a + x.hh_main, 0), hh_asst: lines.reduce((a, x) => a + x.hh_asst, 0),
+    total: visits.reduce((a, v) => a + (v.total || 0), 0), cash_paid: visits.reduce((a, v) => a + (v.cash_paid || 0), 0), tip: visits.reduce((a, v) => a + (v.tip || 0), 0) }).font = { bold: true };
 
   const appts = db.prepare(`SELECT a.*, COALESCE(c.name,a.guest_name) name, COALESCE(c.phone,a.guest_phone) phone, c.code customer_code, u.full_name staff_name
     FROM appointments a LEFT JOIN customers c ON c.id=a.customer_id LEFT JOIN users u ON u.id=a.staff_id
