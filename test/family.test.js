@@ -1183,3 +1183,32 @@ test('Phụ thu chia theo từng dòng dịch vụ: thợ chính/phụ của dò
   assert.equal(rb.sales - b0[1].sales, 880000);
   d.prepare("UPDATE visits SET status='deleted' WHERE id=?").run(id);
 });
+
+test('Nhập sổ mỹ phẩm 2 lần không cộng tồn 2 lần; khớp hàng nhập tay + kiểm kho', async () => {
+  const ExcelJS = require('exceljs'); const I = require('../server/importer'); const St = require('../server/stock');
+  const u = db.prepare("SELECT * FROM users WHERE role='owner'").get();
+  const old = db.prepare("INSERT INTO materials(code,name,kind,unit) VALUES ('VT-Z1','Reuzel Pomade Zeta 95g','retail','Hộp')").run().lastInsertRowid;
+  db.prepare("INSERT INTO stock_moves(material_id,date,qty,unit_cost,kind) VALUES (?,?,?,?,'in')").run(old, '2026-11-27', 2, 300000); // đã nhập tay
+  const cnt = db.prepare("INSERT INTO materials(code,name,kind,unit) VALUES ('VT-Z2','Oxy Zeta 6% – 1000ml','service','Chai')").run().lastInsertRowid;
+  db.prepare("INSERT INTO stock_moves(material_id,date,qty,kind,note) VALUES (?,?,?,'adjust',?)").run(cnt, '2026-11-20', 3, 'Kiểm kho 20/11');
+  const build = async (qtyNew) => {
+    const wb = new ExcelJS.Workbook(); const ws = wb.addWorksheet('Nhập mỹ phẩm');
+    ws.addRow(['Mã NH', 'Ngày nhập', 'Số phiếu', 'Tên sản phẩm', 'Nhóm', 'ĐVT', 'SL nhập', 'Đơn giá thực', 'Phân loại kế toán']);
+    ws.addRow(['ZZ1', new Date('2026-11-26'), 'P1', 'Kem tạo kiểu Reuzel Pomade Zeta 3.38oz/95g', 'Bán lẻ', 'Hộp', 2, 300000, 'Loại 3']);
+    ws.addRow(['ZZ2', new Date('2026-11-10'), 'P2', 'Oxy Zeta 6% – 1000ml', 'Hóa chất', 'Chai', 4, 90000, 'Loại 1']);
+    ws.addRow(['ZZ3', new Date('2026-12-01'), 'P3', 'Màu Zeta 7.1 – 80gr', 'Hóa chất', 'Tuýp', qtyNew, 150000, 'Loại 1']);
+    return Buffer.from(await wb.xlsx.writeBuffer());
+  };
+  const tot = (id) => db.prepare('SELECT SUM(qty) q FROM stock_moves WHERE material_id=?').get(id).q;
+  const s1 = (await I.importWorkbook(await build(5), {}, u)).summary;
+  assert.equal(s1.purchases_linked_manual, 1, 'dòng đã nhập tay → gắn, không cộng');
+  assert.equal(tot(old), 2);
+  assert.equal(s1.purchases_after_count, 1); assert.equal(tot(cnt), 3, 'lô trước kiểm kho → tồn giữ theo số đếm');
+  const m = db.prepare("SELECT id, size, size_unit FROM materials WHERE name LIKE 'Màu Zeta 7.1%'").get();
+  assert.deepEqual([m.size, m.size_unit], [80, 'g']); assert.equal(tot(m.id), 5);
+  const s2 = (await I.importWorkbook(await build(5), {}, u)).summary;
+  assert.equal(s2.purchases_created, 0); assert.equal(s2.purchases_unchanged, 3); assert.equal(tot(m.id), 5, 'nhập lại không cộng thêm');
+  const s3 = (await I.importWorkbook(await build(6), {}, u)).summary;
+  assert.equal(s3.purchases_updated, 1); assert.equal(tot(m.id), 6, 'file sửa SL → cập nhật theo file');
+  assert.ok(St.avgCost(cnt) > 0);
+});

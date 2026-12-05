@@ -3247,7 +3247,16 @@ function showImport(r, sel) {
         ${s.visits_updated ? `<div class="stat-line"><span>Lượt cũ được bổ sung công thức hóa chất</span><b>${s.visits_updated}</b></div>` : ''}
         <div class="stat-line"><span>Dịch vụ mới</span><b>${s.services_added}</b></div>
         ${s.purchases_created != null ? `<div class="stat-line"><span>Hóa chất / sản phẩm mới trong kho</span><b>${s.materials_created}</b></div>
-          <div class="stat-line"><span>Dòng nhập hàng mới / cập nhật</span><b>${s.purchases_created} / ${s.purchases_updated}</b></div>
+          <div class="stat-line"><span>Dòng nhập hàng MỚI (cộng tồn kho)</span><b>${s.purchases_created}</b></div>
+          ${s.purchases_unchanged ? `<div class="stat-line"><span class="muted">Đã nhập từ lần trước – giữ nguyên, không cộng lại</span><b>${s.purchases_unchanged}</b></div>` : ''}
+          ${s.purchases_updated ? `<div class="stat-line"><span>Dòng đã nhập nhưng file sửa SL/giá → cập nhật theo file</span><b>${s.purchases_updated}</b></div>` : ''}
+          ${s.purchases_linked_manual || s.purchases_skipped_receipt ? `<div class="stat-line"><span>Đã nhập tay / bằng phiếu trên app → bỏ qua</span><b>${(s.purchases_linked_manual || 0) + (s.purchases_skipped_receipt || 0)}</b></div>` : ''}
+          ${s.purchases_after_count ? `<div class="stat-line"><span class="muted">Lô nhập trước ngày kiểm kho → đã gồm trong số đếm, không cộng tồn</span><b>${s.purchases_after_count}</b></div>` : ''}
+          ${(s.materials_new || []).length ? `<details class="small" open><summary>🆕 ${s.materials_new.length} hàng mới tạo trong kho</summary>${s.materials_new.map((x) => `<div>${esc(x)}</div>`).join('')}</details>` : ''}
+          ${(s.materials_matched || []).length ? `<details class="small"><summary>🔗 ${s.materials_matched.length} tên trong file khớp với hàng đã có (không tạo trùng)</summary>${s.materials_matched.map((x) => `<div>${esc(x)}</div>`).join('')}</details>` : ''}
+          ${(s.purchases_new || []).length ? `<details class="small"><summary>➕ ${s.purchases_new.length} dòng nhập mới</summary>${s.purchases_new.map((x) => `<div>${esc(x)}</div>`).join('')}</details>` : ''}
+          ${(s.purchases_changed || []).length ? `<details class="small" open><summary>✏️ ${s.purchases_changed.length} dòng sửa theo file</summary>${s.purchases_changed.map((x) => `<div>${esc(x)}</div>`).join('')}</details>` : ''}
+          ${(s.skipped_list || []).length ? `<details class="small"><summary>⏭ ${s.skipped_list.length} dòng bỏ qua vì đã nhập</summary>${s.skipped_list.map((x) => `<div>${esc(x)}</div>`).join('')}</details>` : ''}
           <div class="stat-line"><span class="muted">Vật tư vận hành (Loại 2) không đưa vào kho</span><b>${s.purchases_skipped_ops}</b></div>` : ''}
         ${s.staff_created.length ? `<div class="small">Nhân viên lạ được tạo (không đăng nhập được): ${s.staff_created.map(esc).join(', ')}</div>` : ''}
         ${s.matched_by_name.length ? `<details class="small"><summary>${s.matched_by_name.length} khách ghép theo TÊN — nên kiểm tra</summary>${s.matched_by_name.map(esc).join(', ')}</details>` : ''}
