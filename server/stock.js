@@ -197,9 +197,9 @@ function stockOf(mid) { return db.prepare('SELECT COALESCE(SUM(qty),0) q FROM st
 // Dung tích trong tên/ĐVT: "Tuýp 100ml", "900ml", "500g", "5L"
 function parseSize(...texts) {
   for (const t of texts) {
-    const m = String(t || '').match(/(\d+(?:[.,]\d+)?)\s*(ml|g|l|kg)\b/i);
+    const m = String(t || '').match(/(\d+(?:[.,]\d+)?)\s*(ml|gr|g|l|kg)\b/i);
     if (m) {
-      let n = Number(m[1].replace(',', '.')); let u = m[2].toLowerCase();
+      let n = Number(m[1].replace(',', '.')); let u = m[2].toLowerCase(); if (u === 'gr') u = 'g';
       if (u === 'l') { n *= 1000; u = 'ml'; } if (u === 'kg') { n *= 1000; u = 'g'; }
       return { size: n, size_unit: u };
     }
@@ -293,9 +293,31 @@ function visitMaterials(visitId) {
 // Giá bán SP mặc định = giá niêm yết NCC (chỉ khi cao hơn giá nhập); quản lý sửa ở Kho.
 // Loại 1 (vật tư làm dịch vụ) → kho hóa chất; Loại 3 (hàng bán lẻ) → kho sản phẩm; Loại 2 (vận hành) bỏ qua.
 // Tải lại cùng file: dòng đã có (theo Mã NH) được cập nhật, không nhân đôi.
+// Vinh 05/12: tránh nhập 2 lần – (1) dòng Mã NH đã nhập: giữ nguyên, chỉ sửa khi SL/giá đổi; (2) số phiếu đã nhập bằng
+// Phiếu nhập trên app → bỏ qua; (3) đã nhập tay cùng hàng, cùng SL, lệch ≤5 ngày → gắn vào, không cộng thêm;
+// (4) hàng đã kiểm kho SAU ngày nhập → số đếm đã gồm lô này: ghi nhập (để có giá vốn) + điều chỉnh trừ lại, tồn không đổi.
+const looseKey = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/\((tang|km|khuyen mai)\)/g, '').replace(/[^a-z0-9]/g, '');
+// lõi tên bỏ dung tích (95g, 3.38oz, 500ml…) để khớp "Reuzel Fiber Pomade 95g" với "Kem tạo kiểu tóc Reuzel Fiber Pomade 3.38oz/95g"
+const coreKey = (t) => looseKey(String(t || '').replace(/\d+(?:[.,]\d+)?\s*(ml|gr|g|l|kg|oz)\b/gi, ''));
+function fuzzyMaterial(mats, name, unit) {
+  const c = coreKey(name); const sz = parseSize(name, unit);
+  if (c.length < 8) return null;
+  const hits = mats.filter((m) => {
+    const k = coreKey(m.name); if (k.length < 8 || !(c.includes(k) || k.includes(c))) return false;
+    const ms = m.size ? { size: m.size, size_unit: m.size_unit } : parseSize(m.name);
+    return (ms.size || null) === (sz.size || null) && (ms.size_unit || null) === (sz.size_unit || null); // khác/thiếu dung tích (túi vs chai 500ml) → hàng khác
+  });
+  return hits.length === 1 ? hits[0].id : null; // nhiều hàng giống → không đoán, tạo mới
+}
 function importPurchases(rows, helpers, summary, user) {
   const { asText, asNum, asDate, norm } = helpers;
-  const byName = new Map(db.prepare('SELECT id, name FROM materials').all().map((m) => [norm(m.name), m.id]));
+  const mats = db.prepare('SELECT id, name, sku, size, size_unit FROM materials').all();
+  const byName = new Map(mats.map((m) => [norm(m.name), m.id]));
+  const byLoose = new Map(mats.map((m) => [looseKey(m.name), m.id]));
+  const bySku = new Map(mats.filter((m) => m.sku).map((m) => [String(m.sku).trim().toUpperCase(), m.id]));
+  const hasPur = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='purchases'").get();
+  const L = (k) => (summary[k] = summary[k] || []);
+  for (const k of ['purchases_unchanged', 'purchases_linked_manual', 'purchases_skipped_receipt', 'purchases_after_count']) summary[k] = summary[k] || 0;
   summary.materials_created = summary.materials_created || 0;
   summary.purchases_created = summary.purchases_created || 0;
   summary.purchases_updated = summary.purchases_updated || 0;
@@ -316,22 +338,49 @@ function importPurchases(rows, helpers, summary, user) {
     if (unitCost == null && amount != null) unitCost = amount / qty;
     const unit = asText(r.get('ĐVT'));
     const list = asNum(r.get('Giá niêm yết'));
-    let mid = byName.get(norm(name));
+    const sku = asText(r.get('Mã hàng'));
+    let mid = byName.get(norm(name)) || byLoose.get(looseKey(name)) || (sku ? bySku.get(sku.toUpperCase()) : null);
+    if (!mid) { mid = fuzzyMaterial(mats, name, unit); if (mid) { const mm = mats.find((x) => x.id === mid); if (mm.name !== name && !L('materials_matched').some((x) => x.startsWith(name + ' →'))) L('materials_matched').push(`${name} → ${mm.name}`); byName.set(norm(name), mid); } }
+    if (mid) { // hàng đã có: bổ sung dung tích nếu còn trống
+      const m = db.prepare('SELECT size FROM materials WHERE id=?').get(mid);
+      if (m && !m.size) { const sz = parseSize(name, unit); if (sz.size) db.prepare('UPDATE materials SET size=?, size_unit=? WHERE id=?').run(sz.size, sz.size_unit, mid); }
+    }
     if (!mid) {
       const sz = parseSize(name, unit);
       mid = db.prepare('INSERT INTO materials(code,name,kind,grp,unit,size,size_unit,sell_price) VALUES (?,?,?,?,?,?,?,?)')
         .run(nextCode('materials', 'VT', 4), name, kind, grp, unit, sz.size, sz.size_unit, kind === 'retail' && list && list > (unitCost || 0) ? Math.round(list) : null).lastInsertRowid;
-      byName.set(norm(name), mid); summary.materials_created++;
+      byName.set(norm(name), mid); byLoose.set(looseKey(name), mid); summary.materials_created++; mats.push({ id: mid, name, sku, size: sz.size, size_unit: sz.size_unit });
+      L('materials_new').push(name);
     }
     const date = asDate(r.get('Ngày nhập'));
     const row = [mid, date && date.length === 10 ? date : today(), qty, unitCost || 0, asText(r.get('Nhà cung cấp')), asText(r.get('Số phiếu')), user.id];
-    const old = db.prepare('SELECT id FROM stock_moves WHERE ref=?').get('NH:' + ref);
+    const label = `${ref} · ${name} × ${qty}`;
+    const old = db.prepare('SELECT id, material_id, date, qty, unit_cost FROM stock_moves WHERE ref=?').get('NH:' + ref);
     if (old) {
-      db.prepare('UPDATE stock_moves SET material_id=?, date=?, qty=?, unit_cost=?, supplier=?, note=?, created_by=? WHERE id=?').run(...row, old.id);
-      summary.purchases_updated++;
-    } else {
-      db.prepare("INSERT INTO stock_moves(material_id,date,qty,unit_cost,supplier,note,created_by,kind,ref) VALUES (?,?,?,?,?,?,?,'in',?)").run(...row, 'NH:' + ref);
-      summary.purchases_created++;
+      if (old.material_id === mid && Math.abs(old.qty - qty) < 1e-9 && Math.abs((old.unit_cost || 0) - (unitCost || 0)) < 0.5) { summary.purchases_unchanged++; continue; }
+      db.prepare('UPDATE stock_moves SET material_id=?, date=?, qty=?, unit_cost=?, supplier=?, note=? WHERE id=?').run(...row.slice(0, 6), old.id);
+      summary.purchases_updated++; L('purchases_changed').push(`${label} (trước: SL ${old.qty}, giá ${Math.round(old.unit_cost || 0).toLocaleString('vi-VN')})`);
+      continue;
+    }
+    const recNo = asText(r.get('Số phiếu'));
+    if (hasPur && recNo) {
+      const p = db.prepare("SELECT code FROM purchases WHERE deleted=0 AND ref_no=?").get(recNo);
+      if (p) { summary.purchases_skipped_receipt++; L('skipped_list').push(`${label} – phiếu ${recNo} đã nhập trên app (${p.code})`); continue; }
+    }
+    const d0 = row[1];
+    const manual = db.prepare(`SELECT id, date FROM stock_moves WHERE material_id=? AND kind='in' AND (ref IS NULL OR ref NOT LIKE 'NH:%') AND ABS(qty-?)<1e-9
+      AND ABS(julianday(date)-julianday(?))<=5 ORDER BY ABS(julianday(date)-julianday(?)) LIMIT 1`).get(mid, qty, d0, d0);
+    if (manual) {
+      db.prepare("UPDATE stock_moves SET ref=? WHERE id=? AND ref IS NULL").run('NH:' + ref, manual.id);
+      summary.purchases_linked_manual++; L('skipped_list').push(`${label} – đã nhập tay ngày ${manual.date.split('-').reverse().join('/')}`); continue;
+    }
+    db.prepare("INSERT INTO stock_moves(material_id,date,qty,unit_cost,supplier,note,created_by,kind,ref) VALUES (?,?,?,?,?,?,?,'in',?)").run(...row, 'NH:' + ref);
+    summary.purchases_created++; L('purchases_new').push(label);
+    const cnt = db.prepare("SELECT date FROM stock_moves WHERE material_id=? AND kind='adjust' AND note LIKE 'Kiểm kho%' AND date>=? ORDER BY date DESC LIMIT 1").get(mid, d0);
+    if (cnt) {
+      db.prepare("INSERT INTO stock_moves(material_id,date,qty,unit_cost,note,created_by,kind,ref) VALUES (?,?,?,?,?,?,'adjust',?)")
+        .run(mid, cnt.date, -qty, unitCost || 0, `Kiểm kho ${cnt.date.split('-').reverse().join('/')} đã đếm gồm lô ${ref} → không cộng tồn lần nữa`, user.id, 'NHK:' + ref);
+      summary.purchases_after_count++;
     }
   }
 }
