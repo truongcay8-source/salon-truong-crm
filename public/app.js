@@ -1596,7 +1596,7 @@ async function visitForm(v = {}, after) {
     <div><label>Giờ</label><input type="time" name="time" value="${v.time || new Date().toTimeString().slice(0, 5)}"></div>
     <div><label>Người nhận khách *</label><select name="main_staff_id" required>${staffOptions(v.main_staff_id || (!isMgr() ? S.me.id : null))}</select><input type="hidden" name="assistant_id" value=""></div>
     <div class="full"><label>Dịch vụ – mỗi dòng chọn <b>ai làm chính</b> và <b>ai phụ</b> (hoa hồng tính theo từng dòng)</label><div id="items"></div><div class="small who-did" id="whoDid"></div><div class="row"><div style="flex:1;min-width:200px" id="vSvcS"></div><button type="button" class="btn sm" id="addItem">+ Thêm dòng</button><button type="button" class="btn sm" id="scanItem">📷 Quét SP bán</button></div>
-      ${S.materials.some((m) => m.kind === 'retail') ? `<div class="prd-box"><input id="vPrdQ" placeholder="🛍 Bán sản phẩm: gõ tên / mã (vd: reuzel, sáp, gel…)" autocomplete="off"><div id="vPrdL" class="prd-list hidden"></div></div>` : ''}</div>
+      ${S.materials.length ? `<div class="prd-box"><input id="vPrdQ" placeholder="🛍 Bán sản phẩm: gõ tên / mã (vd: reuzel, sáp, gel…)" autocomplete="off"><div id="vPrdL" class="prd-list hidden"></div></div>` : ''}</div>
     ${S.materials.some((m) => m.kind === 'service') ? `<div class="full"><label>🧪 Hóa chất đã dùng (ghi để tính giá cốt, trừ kho)</label><div id="used"></div>
       <div class="row"><button type="button" class="btn sm" id="addUsed">+ Thêm hóa chất</button><button type="button" class="btn sm" id="recipeFill">↻ Lấy theo định mức dịch vụ</button><button type="button" class="btn sm" id="formulaFill">🧪 Tính từ công thức</button></div></div>` : ''}
     <div><label>Phụ thu</label><input type="number" name="surcharge" min="0" step="1000" value="${v.surcharge || ''}"></div>
@@ -1917,22 +1917,34 @@ async function visitForm(v = {}, after) {
     let m = S.materials.find((x) => x.active && hasCode(x, code));
     if (!m) { const r = await api('/stock/barcode/' + encodeURIComponent(code)); if (r.found) m = matById(r.id) || r; }
     if (!m) return `⚠ Mã <b>${esc(code)}</b> chưa gắn sản phẩm. Người giữ kho gắn mã ở trang Kho › 📷 Quét mã vạch.`;
-    if (m.kind !== 'retail') return `⚠ <b>${esc(m.name)}</b> là hóa chất làm dịch vụ, không bán lẻ.`;
+    if (m.kind !== 'retail') return `⚠ <b>${esc(m.name)}</b> đang để là hàng dùng làm dịch vụ: gõ tên ở ô 🛍 Bán sản phẩm để chuyển sang bán lẻ.`;
     return addProd(m);
   } });
   // Gõ nhanh tên / mã sản phẩm → danh sách có giá bán + số còn, bấm (hoặc Enter) là thêm vào đơn
   if ($('#vPrdQ')) {
     const q = $('#vPrdQ'), box = $('#vPrdL');
     const list = () => { const t = fold(q.value.trim());
-      return S.materials.filter((m) => m.kind === 'retail' && m.active && (!t || t.split(/\s+/).every((w) => fold([m.name, m.code, m.grp, m.barcode].filter(Boolean).join(' ')).includes(w)))).slice(0, 40); };
+      const hit = (m) => !t || t.split(/\s+/).every((w) => fold([m.name, m.code, m.grp, m.barcode, m.sku].filter(Boolean).join(' ')).includes(w));
+      const r = S.materials.filter((m) => m.kind === 'retail' && m.active && hit(m));
+      // gõ tên mà hàng đang để "dùng làm dịch vụ" (vd Reuzel 340g) → vẫn hiện, bấm là hỏi chuyển sang bán lẻ
+      const sv = t ? S.materials.filter((m) => m.kind !== 'retail' && m.active && hit(m)) : [];
+      return [...r, ...sv].slice(0, 40); };
+    const pick = async (m) => {
+      if (m.kind !== 'retail') {
+        if (!isMgr()) return toast(`"${m.name}" đang để là hàng dùng làm dịch vụ. Nhờ quản lý chuyển sang bán lẻ rồi bán.`);
+        if (!confirm(`"${m.name}" đang để là hàng DÙNG LÀM DỊCH VỤ.\n\nChuyển sang hàng BÁN LẺ để bán cho khách? (số tồn giữ nguyên)`)) return;
+        await api('/materials/' + m.id + '/sell', { method: 'POST' }); m.kind = 'retail';
+      }
+      toast(addProd(m).replace(/<[^>]+>/g, '')); q.value = ''; draw();
+    };
     const draw = () => { const L = list();
-      box.innerHTML = L.length ? L.map((m, k) => `<button type="button" class="prd-opt ${k === 0 ? 'on' : ''}" data-pm="${m.id}"><span>${esc(m.name)}</span><span class="nowrap">${m.sell_price ? '<b>' + money(m.sell_price) + '</b>' : '<span class="muted">chưa có giá</span>'}${m.stock != null ? ` · <span class="${m.stock <= 0 ? 'bad-t' : m.stock <= 1 ? 'warn-t' : 'muted'}">còn ${m.stock}</span>` : ''}</span></button>`).join('')
+      box.innerHTML = L.length ? L.map((m, k) => `<button type="button" class="prd-opt ${k === 0 ? 'on' : ''}" data-pm="${m.id}"><span>${esc(m.name)}${m.kind !== 'retail' ? ' <span class="small muted">(đang dùng làm DV · bấm để bán)</span>' : ''}</span><span class="nowrap">${m.sell_price ? '<b>' + money(m.sell_price) + '</b>' : '<span class="muted">chưa có giá</span>'}${m.stock != null ? ` · <span class="${m.stock <= 0 ? 'bad-t' : m.stock <= 1 ? 'warn-t' : 'muted'}">còn ${m.stock}</span>` : ''}</span></button>`).join('')
         : '<div class="small muted" style="padding:8px">Không thấy sản phẩm. Quản lý thêm ở Kho hàng.</div>';
       box.classList.remove('hidden');
-      $$('[data-pm]', box).forEach((b) => (b.onmousedown = (e) => { e.preventDefault(); const m = matById(Number(b.dataset.pm)); if (m) { toast(addProd(m).replace(/<[^>]+>/g, '')); q.value = ''; draw(); } })); };
+      $$('[data-pm]', box).forEach((b) => (b.onmousedown = (e) => { e.preventDefault(); const m = matById(Number(b.dataset.pm)); if (m) pick(m).catch((er) => toast(er.message)); })); };
     q.onfocus = draw; q.oninput = draw;
     q.onblur = () => setTimeout(() => box.classList.add('hidden'), 150);
-    q.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); const m = list()[0]; if (m) { toast(addProd(m).replace(/<[^>]+>/g, '')); q.value = ''; draw(); } } if (e.key === 'Escape') box.classList.add('hidden'); };
+    q.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); const m = list()[0]; if (m) pick(m).catch((er) => toast(er.message)); } if (e.key === 'Escape') box.classList.add('hidden'); };
   }
   if ($('#used')) {
     $('#used').addEventListener('input', () => { usedTouched = true; fromFormula = false; });
