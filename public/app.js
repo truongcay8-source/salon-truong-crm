@@ -2654,7 +2654,7 @@ VIEWS.stock = async (main) => {
   const tabs = [['purchases', '📥 Nhập hàng'], ['levels', 'Tồn kho & kiểm kho'], ['items', 'Hóa chất & sản phẩm'], ['report', 'Giá cốt & lãi gộp'], ['recipes', 'Định mức dịch vụ']];
   const top = header('Kho & giá cốt', 'Chỉ Lãnh đạo thấy giá nhập, giá cốt, lãi gộp') +
     `<div class="card"><div class="row">${tabs.map(([k, l]) => `<button class="btn sm ${k === tab ? 'primary' : ''}" data-tab="${k}">${l}</button>`).join('')}
-    <span class="spacer"></span><button class="btn sm primary" id="newPN">+ Phiếu nhập hàng</button></div></div>`;
+    <span class="spacer"></span><a class="btn sm" href="#excel">📂 Tải file chi phí (Excel)</a> <button class="btn sm primary" id="newPN">+ Phiếu nhập hàng</button></div></div>`;
   const bindTop = () => { $$('[data-tab]', main).forEach((b) => (b.onclick = () => go('stock', { tab: b.dataset.tab }))); $$('[data-goto]', main).forEach((b) => (b.onclick = () => go(b.dataset.goto)));
     $('#newPN', main).onclick = () => purchaseForm(() => go('stock', { tab: 'purchases' })); };
   if (tab === 'levels') { main.innerHTML = top; bindTop(); return stockLevelsView(main, reload); }
@@ -3317,6 +3317,7 @@ VIEWS.excel = async (main) => {
       <div class="err"></div><div class="row" style="margin-top:12px"><button class="btn" id="gsSave">Lưu link</button><button class="btn" id="gsPrev">Xem trước</button><button class="btn primary" id="gsRun">🔄 Đồng bộ ngay</button></div>
       <div id="gsRes"></div></div>` : '') + `<div class="grid two">
     <div class="card"><h3>📥 Nhập từ Excel</h3>
+      <div class="small" style="background:#fff7e0;border-radius:8px;padding:8px;margin-bottom:6px">🧴 <b>Nhập hàng mỹ phẩm từ file chi phí:</b> chọn file <i>theo-doi-chi-phi…xlsx</i> → bấm <b>Xem trước</b> (chưa lưu) → thấy đúng thì bấm <b>Nhập vào hệ thống</b>. Tải lại nhiều lần không bị trùng.</div>
       <div class="small muted">Nhận các mẫu: <b>Salon Nếp – Nhật ký</b> (khách, nhật ký dịch vụ, danh mục), <b>CRM Nếp Hair</b> (CRM Khách, lịch hẹn đã đặt), <b>Sổ đặt lịch</b> (tab Tháng 10, Tháng 11… + Quản lý Thẻ 1Tr) , <b>sổ nhập mỹ phẩm/hóa chất</b> (file theo dõi chi phí, tab "Nhập mỹ phẩm" → vào Kho) và file <b>xuất từ phần mềm này</b>.
       Khách trùng được ghép theo mã cũ → SĐT → tên. Nhập lại cùng file không bị nhân đôi.</div>
       <form id="imp"><label>File .xlsx</label><input type="file" name="file" accept=".xlsx" required>
