@@ -1924,10 +1924,20 @@ async function visitForm(v = {}, after) {
   if ($('#vPrdQ')) {
     const q = $('#vPrdQ'), box = $('#vPrdL');
     const list = () => { const t = fold(q.value.trim());
-      const hit = (m) => !t || t.split(/\s+/).every((w) => fold([m.name, m.code, m.grp, m.barcode, m.sku].filter(Boolean).join(' ')).includes(w));
+      // Vinh 08/12: bỏ qua lỗi gõ ("pomate" → pomade): mỗi từ khớp nếu có trong tên, hoặc giống 1 chữ trong tên sai ≤1 ký tự (từ ≥4 chữ)
+      const near = (a, b) => { if (Math.abs(a.length - b.length) > 1) return false; let i = 0, j = 0, e = 0;
+        while (i < a.length && j < b.length) { if (a[i] === b[j]) { i++; j++; continue; } if (++e > 1) return false; if (a.length > b.length) i++; else if (b.length > a.length) j++; else { i++; j++; } }
+        return e + (a.length - i) + (b.length - j) <= 1; };
+      const wOk = (w, txt, toks) => txt.includes(w) || (w.length >= 4 && toks.some((k) => near(w, k) || (k.length > w.length && near(w, k.slice(0, w.length)))));
+      const ws = t ? t.split(/\s+/) : [];
+      const score = (m) => { const txt = fold([m.name, m.code, m.grp, m.barcode, m.sku].filter(Boolean).join(' ')); const toks = txt.split(/[^a-z0-9]+/).filter(Boolean); return ws.filter((w) => wOk(w, txt, toks)).length; };
+      const hitAll = (m) => !t || score(m) === ws.length;
+      let hit = hitAll;
+      if (t && !S.materials.some((m) => m.active && hitAll(m))) hit = (m) => score(m) > 0; // không món nào khớp đủ → hiện món khớp 1 phần
       const r = S.materials.filter((m) => m.kind === 'retail' && m.active && hit(m));
       // gõ tên mà hàng đang để "dùng làm dịch vụ" (vd Reuzel 340g) → vẫn hiện, bấm là hỏi chuyển sang bán lẻ
       const sv = t ? S.materials.filter((m) => m.kind !== 'retail' && m.active && hit(m)) : [];
+      if (t) { const by = (a, b) => score(b) - score(a); r.sort(by); sv.sort(by); }
       return [...r, ...sv].slice(0, 40); };
     const pick = async (m) => {
       if (m.kind !== 'retail') {
@@ -1939,7 +1949,7 @@ async function visitForm(v = {}, after) {
     };
     const draw = () => { const L = list();
       box.innerHTML = L.length ? L.map((m, k) => `<button type="button" class="prd-opt ${k === 0 ? 'on' : ''}" data-pm="${m.id}"><span>${esc(m.name)}${m.kind !== 'retail' ? ' <span class="small muted">(đang dùng làm DV · bấm để bán)</span>' : ''}</span><span class="nowrap">${m.sell_price ? '<b>' + money(m.sell_price) + '</b>' : '<span class="muted">chưa có giá</span>'}${m.stock != null ? ` · <span class="${m.stock <= 0 ? 'bad-t' : m.stock <= 1 ? 'warn-t' : 'muted'}">còn ${m.stock}</span>` : ''}</span></button>`).join('')
-        : '<div class="small muted" style="padding:8px">Không thấy sản phẩm. Quản lý thêm ở Kho hàng.</div>';
+        : '<div class="small muted" style="padding:8px">Không thấy sản phẩm. Hàng mới mua: tải file chi phí ở Nhập/Xuất Excel hoặc thêm ở Kho hàng.</div>';
       box.classList.remove('hidden');
       $$('[data-pm]', box).forEach((b) => (b.onmousedown = (e) => { e.preventDefault(); const m = matById(Number(b.dataset.pm)); if (m) pick(m).catch((er) => toast(er.message)); })); };
     q.onfocus = draw; q.oninput = draw;
