@@ -454,7 +454,7 @@ app.delete('/api/customers/:id', OWNER, (req, res) => {
 app.get('/api/search', (req, res) => {
   const q = String(req.query.q || '').trim();
   if (q.length < 2) return res.json({ customers: [], cards: [], appointments: [], visits: [] });
-  const like = `%${q}%`;
+  const like = `%${q.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase().replace(/\s+/g, ' ')}%`;
   const digits = q.replace(/\D/g, '');
   const ph = digits.length >= 3 ? `%${digits}%` : '%%NOPE%%';
   const customers = db.prepare(`SELECT id, code, name, phone,
@@ -462,16 +462,16 @@ app.get('/api/search', (req, res) => {
     , (SELECT full_name FROM users u WHERE u.id=c.staff_id) staff_name, formula
     FROM customers c WHERE deleted=0 AND cust_rank(name, code, phone, COALESCE(formula,''), ?) >= 0 ORDER BY cust_rank(name, code, phone, COALESCE(formula,''), ?), (last_visit IS NULL), last_visit DESC LIMIT 10`).all(q, q);
   const cards = db.prepare(`SELECT cd.id, cd.code, cd.name, cd.status, cd.expires_at, cd.customer_id, c.name customer_name, c.phone
-    FROM cards cd JOIN customers c ON c.id=cd.customer_id WHERE cd.code LIKE ? OR c.name LIKE ? OR c.phone LIKE ? ORDER BY cd.id DESC LIMIT 10`).all(like, like, ph)
+    FROM cards cd JOIN customers c ON c.id=cd.customer_id WHERE vi_fold(cd.code) LIKE ? OR vi_fold(c.name) LIKE ? OR c.phone LIKE ? ORDER BY cd.id DESC LIMIT 10`).all(like, like, ph)
     .map((c) => ({ ...c, balance: L.cardBalance(c.id) }));
   const appointments = db.prepare(`SELECT a.id, a.date, a.time, a.status, a.service, a.customer_id, COALESCE(c.name,a.guest_name) name, COALESCE(c.phone,a.guest_phone) phone, u.full_name staff_name
     FROM appointments a LEFT JOIN customers c ON c.id=a.customer_id LEFT JOIN users u ON u.id=a.staff_id
-    WHERE a.date >= ? AND (COALESCE(c.name,a.guest_name) LIKE ? OR COALESCE(c.phone,a.guest_phone) LIKE ? OR a.service LIKE ? OR a.note LIKE ?)
+    WHERE a.date >= ? AND (vi_fold(COALESCE(c.name,a.guest_name)) LIKE ? OR COALESCE(c.phone,a.guest_phone) LIKE ? OR vi_fold(a.service) LIKE ? OR vi_fold(a.note) LIKE ?)
     ORDER BY a.date, a.time LIMIT 10`).all(L.addDays(today(), -30), like, ph, like, like);
   const visits = db.prepare(`SELECT v.id, v.code, v.date, v.customer_id, c.name customer_name,
       (SELECT GROUP_CONCAT(name, ' + ') FROM visit_items WHERE visit_id=v.id) services
-    FROM visits v JOIN customers c ON c.id=v.customer_id WHERE v.status='done' AND (v.code LIKE ? OR v.formula LIKE ? OR v.note LIKE ?
-      OR EXISTS (SELECT 1 FROM visit_items i WHERE i.visit_id=v.id AND i.name LIKE ?))
+    FROM visits v JOIN customers c ON c.id=v.customer_id WHERE v.status='done' AND (vi_fold(v.code) LIKE ? OR vi_fold(v.formula) LIKE ? OR vi_fold(v.note) LIKE ?
+      OR EXISTS (SELECT 1 FROM visit_items i WHERE i.visit_id=v.id AND vi_fold(i.name) LIKE ?))
     ORDER BY v.date DESC, v.id DESC LIMIT 10`).all(like, like, like, like);
   res.json({ customers, cards, appointments, visits });
 });

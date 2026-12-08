@@ -26,6 +26,7 @@ function custRank(name, code, phone, extra, q) {
   if (toks.every((t) => all.includes(t))) return 6;
   return -1;
 }
+db.function('vi_fold', { deterministic: true }, (s) => foldVi(s)); // tìm không phân biệt hoa/thường, có dấu/không dấu
 db.function('cust_rank', { deterministic: true }, (name, code, phone, extra, q) => custRank(name, code, phone, extra, q));
 db.pragma('journal_mode = WAL');
 db.pragma('foreign_keys = ON');

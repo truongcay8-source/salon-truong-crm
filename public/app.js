@@ -370,8 +370,22 @@ function searchBox() {
 }
 // Ô gõ tìm dịch vụ (thay vì cuộn danh sách dài)
 function svcSearch(id, onPick) {
-  return { html: `<input id="${id}" list="${id}L" placeholder="🔍 Gõ tìm dịch vụ (vd: nhuộm, gội…)" autocomplete="off"><datalist id="${id}L">${S.services.filter((x) => x.active).map((x) => `<option value="${esc(x.name)}">${x.price ? kMoney(x.price) : ''}</option>`).join('')}</datalist>`,
-    bind: () => { const el = $('#' + id); el.onchange = () => { const sv = findSvc(el.value); if (sv) { onPick(sv); el.value = ''; } }; } };
+  return { html: `<span class="prd-box" style="display:block;margin:0"><input id="${id}" placeholder="🔍 Gõ tìm dịch vụ (vd: nhuom, goi…)" autocomplete="off"><span id="${id}L" class="prd-list hidden"></span></span>`,
+    bind: () => {
+      const el = $('#' + id), box = $('#' + id + 'L');
+      const list = () => { const t = el.value.trim(); const all = S.services.filter((x) => x.active);
+        let r = all.filter((x) => qHit(x.name + ' ' + (x.grp || ''), t));
+        if (t && !r.length) r = all.filter((x) => qScore(x.name + ' ' + (x.grp || ''), t) > 0).sort((a, b) => qScore(b.name, t) - qScore(a.name, t));
+        return r.slice(0, 40); };
+      const pick = (sv) => { if (sv) { onPick(sv); el.value = ''; box.classList.add('hidden'); } };
+      const draw = () => { const L = list();
+        box.innerHTML = L.length ? L.map((x, k) => `<button type="button" class="prd-opt ${k === 0 ? 'on' : ''}" data-sv="${x.id}"><span>${esc(x.name)}</span><span class="nowrap muted">${x.price ? kMoney(x.price) : ''}</span></button>`).join('') : '<div class="small muted" style="padding:8px">Không thấy dịch vụ</div>';
+        box.classList.remove('hidden');
+        $$('[data-sv]', box).forEach((b) => (b.onmousedown = (e) => { e.preventDefault(); pick(S.services.find((x) => x.id === Number(b.dataset.sv))); })); };
+      el.onfocus = draw; el.oninput = draw;
+      el.onblur = () => setTimeout(() => box.classList.add('hidden'), 150);
+      el.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); pick(findSvc(el.value) || list()[0]); } if (e.key === 'Escape') box.classList.add('hidden'); };
+    } };
 }
 // Sao lưu Excel về máy cá nhân (quản lý trở lên, nhắc mỗi tuần)
 function backupBox(st) {
@@ -638,6 +652,13 @@ async function familyDay(apptId, after) {
   $('#modal').addEventListener('click', onClose);
 }
 const fold = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd');
+// Vinh 08/12: mọi ô tìm không phân biệt HOA/thường, có dấu/không dấu, chịu sai 1 chữ ("pomate" → Pomade, "truong" → Trường)
+const nearW = (a, b) => { if (Math.abs(a.length - b.length) > 1) return false; let i = 0, j = 0, e = 0;
+  while (i < a.length && j < b.length) { if (a[i] === b[j]) { i++; j++; continue; } if (++e > 1) return false; if (a.length > b.length) i++; else if (b.length > a.length) j++; else { i++; j++; } }
+  return e + (a.length - i) + (b.length - j) <= 1; };
+const qScore = (text, q) => { const ws = fold(q).trim().split(/\s+/).filter(Boolean); if (!ws.length) return 0; const txt = fold(text); const toks = txt.split(/[^a-z0-9]+/).filter(Boolean);
+  return ws.filter((w) => txt.includes(w) || (w.length >= 4 && toks.some((k) => nearW(w, k) || (k.length > w.length && nearW(w, k.slice(0, w.length)))))).length; };
+const qHit = (text, q) => { const n = fold(q).trim().split(/\s+/).filter(Boolean).length; return !n || qScore(text, q) === n; };
 const payIcon = (m) => (/mặt/i.test(m) ? '💵' : /khoản|ck/i.test(m) ? '🏦' : /thẻ|quẹt|pos/i.test(m) ? '💳' : '💰');
 VIEWS.pos = async (main) => {
   const date = isOwner() && S.params.date ? S.params.date : S.today;
@@ -2354,7 +2375,7 @@ function stockScan(rows, reload) {
       <div class="small muted" style="margin-top:6px">Không có trong danh sách? ${isMgr() ? 'Thêm sản phẩm mới ở Kho › Hóa chất & sản phẩm (ô Mã vạch).' : 'Báo quản lý thêm sản phẩm mới.'}</div>
       <div class="err"></div><div class="modal-foot"><button type="button" class="btn" onclick="closeModal()">Hủy</button><button class="btn primary">Gắn mã</button></div></form>`);
     const sel = $('#bcf [name=mid]');
-    $('#bcq').oninput = (e) => { const q = e.target.value.toLowerCase(); [...sel.options].forEach((o) => (o.hidden = !o.textContent.toLowerCase().includes(q))); };
+    $('#bcq').oninput = (e) => { const q = e.target.value; [...sel.options].forEach((o) => (o.hidden = !qHit(o.textContent, q))); };
     $('#bcf').onsubmit = (e) => { e.preventDefault(); guard($('#bcf button.primary'), async () => {
       const id = Number(sel.value); if (!id) throw new Error('Chọn sản phẩm');
       await api(`/stock/${id}/barcode`, { method: 'POST', body: { code } });
@@ -2429,7 +2450,7 @@ async function stockLevelsView(main, reload) {
         <input type="number" step="0.01" min="0" inputmode="decimal" data-cm="${m.id}" style="width:90px"></div>`).join('')}</div>
       <label style="margin-top:8px">Ghi chú</label><input name="note" placeholder="VD: kiểm cuối tháng 11">
       <div class="err"></div><div class="modal-foot"><button type="button" class="btn" onclick="closeModal()">Hủy</button><button class="btn primary">Lưu kết quả kiểm</button></div></form>`);
-    $('#cq').oninput = (e) => { const q = e.target.value.toLowerCase(); $$('.cnt-row').forEach((r) => (r.style.display = r.dataset.n.includes(q) ? '' : 'none')); };
+    $('#cq').oninput = (e) => { const q = e.target.value; $$('.cnt-row').forEach((r) => (r.style.display = qHit(r.dataset.n, q) ? '' : 'none')); };
     // Quét liên tục: mỗi lần quét 1 sản phẩm = +1 vào ô đếm của món đó
     $('#cScan').onclick = () => scanBarcode({ title: 'Quét để đếm (mỗi lần quét +1)', continuous: true, hint: 'Quét lần lượt từng chai/hộp. Mỗi lần quét cộng 1.', onCode: (code) => {
       const m = items.find((x) => hasCode(x, code));
