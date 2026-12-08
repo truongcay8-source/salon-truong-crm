@@ -483,6 +483,14 @@ function mount(app, { MGR, OWNER }) {
     oneDefault(id, m);
     res.json({ ok: true });
   });
+  // Vinh 08/12: hàng nhập là "dùng làm dịch vụ" nhưng muốn bán cho khách → chuyển sang bán lẻ ngay từ phiếu thu
+  app.post('/api/materials/:id/sell', MGR, (req, res) => {
+    const id = int(req.params.id);
+    const m = db.prepare('SELECT id, grp FROM materials WHERE id=?').get(id);
+    if (!m) throw new HttpError(404, 'Không tìm thấy hàng');
+    db.prepare("UPDATE materials SET kind='retail', active=1 WHERE id=?").run(id);
+    res.json({ ok: true });
+  });
   // Nhập thêm hàng / kiểm kho điều chỉnh
   app.post('/api/materials/:id/move', MGR, (req, res) => {
     const id = int(req.params.id);
