@@ -3299,6 +3299,7 @@ function showImport(r, sel) {
           ${(s.materials_matched || []).length ? `<details class="small"><summary>🔗 ${s.materials_matched.length} tên trong file khớp với hàng đã có (không tạo trùng)</summary>${s.materials_matched.map((x) => `<div>${esc(x)}</div>`).join('')}</details>` : ''}
           ${(s.purchases_new || []).length ? `<details class="small"><summary>➕ ${s.purchases_new.length} dòng nhập mới</summary>${s.purchases_new.map((x) => `<div>${esc(x)}</div>`).join('')}</details>` : ''}
           ${(s.purchases_changed || []).length ? `<details class="small" open><summary>✏️ ${s.purchases_changed.length} dòng sửa theo file</summary>${s.purchases_changed.map((x) => `<div>${esc(x)}</div>`).join('')}</details>` : ''}
+          ${(s.prices_set || []).length ? `<details class="small" open><summary>🏷 ${s.prices_set.length} giá bán lẻ cập nhật theo cột “Giá bán cho khách”</summary>${s.prices_set.map((x) => `<div>${esc(x)}</div>`).join('')}</details>` : ''}
           ${(s.skipped_list || []).length ? `<details class="small"><summary>⏭ ${s.skipped_list.length} dòng bỏ qua vì đã nhập</summary>${s.skipped_list.map((x) => `<div>${esc(x)}</div>`).join('')}</details>` : ''}
           <div class="stat-line"><span class="muted">Vật tư vận hành (Loại 2) không đưa vào kho</span><b>${s.purchases_skipped_ops}</b></div>` : ''}
         ${s.staff_created.length ? `<div class="small">Nhân viên lạ được tạo (không đăng nhập được): ${s.staff_created.map(esc).join(', ')}</div>` : ''}
