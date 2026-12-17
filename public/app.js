@@ -696,6 +696,36 @@ function debtPay(d, onDone) {
     send($('#dpW'), { waive: true, note: f.note.value }, (x) => `Đã bỏ nợ ${money(x.amount)}${x.left ? ' · còn nợ ' + money(x.left) : ''}`);
   };
 }
+// Người nhà trả chung (Vinh 17/12): mỗi người 1 hóa đơn, bấm "👨‍👩‍👧 Trả chung" ở phiếu thu → tick cả nhóm, khách trả 1 lần
+async function groupPay(onDone) {
+  const list = await api('/pos/group-pay');
+  if (!list.length) { toast('Chưa có hóa đơn nào chờ trả chung. Ở phiếu thu từng người bấm "👨‍👩‍👧 Trả chung với người nhà"'); return; }
+  const fam = new Set(list.filter((x) => x.group_pay && x.family_id).map((x) => x.family_id));
+  openModal('👨‍👩‍👧 Thanh toán chung', `<form id="gpf"><div class="small muted" style="margin-bottom:6px">Tick những người khách trả chung. Mỗi người vẫn giữ hóa đơn riêng (công thức, hoa hồng đúng người).</div>
+    ${list.map((x) => `<label class="stat-line" style="cursor:pointer;gap:8px;align-items:center"><input type="checkbox" data-gp="${x.id}" ${x.group_pay ? 'checked' : ''} style="width:auto;margin:0"><span style="flex:1">
+      <b>${esc(x.name)}</b>${x.relation ? ` <span class="badge">${esc(x.relation)}</span>` : ''}${!x.group_pay && x.family_id && fam.has(x.family_id) ? ' <span class="badge">👨‍👩‍👧 cùng nhà</span>' : ''}
+      <div class="small muted">${x.today ? '' : dmy(x.date) + ' · '}${esc(x.time || '')} ${esc(x.code)} · ${esc(x.services || '')} · ${esc(x.staff_name || '')}${x.group_pay ? '' : ' · <i>đang ghi nợ</i>'}</div></span><b>${money(x.left)}</b></label>`).join('')}
+    <div class="stat-line" style="margin-top:6px"><b>Tổng phải thu</b><b id="gpT" style="font-size:20px"></b></div>
+    <div class="form-grid" style="margin:6px 0 0"><div><label>Khách đưa <span class="small muted">(trống = đủ, dư → tip chung)</span></label><input type="number" name="given" min="0" step="1000" placeholder="trống = trả đủ"></div>
+      <div><label>Tip chung thêm</label><input type="number" name="tip" min="0" step="1000"></div></div>
+    <div class="small" id="gpH"></div>
+    <div class="row" style="gap:6px;margin-top:10px;flex-wrap:wrap">${S.settings.payment_methods.slice(0, 3).map((m) => `<button type="button" class="btn primary" data-gpm="${esc(m)}">${payIcon(m)} ${esc(payShort(m))}</button>`).join('')}</div>
+    <div class="err"></div></form>`);
+  const f = $('#gpf');
+  const sel = () => list.filter((x) => $(`[data-gp="${x.id}"]`).checked);
+  const tot = () => sel().reduce((s, x) => s + x.left, 0);
+  const upd = () => {
+    const t = tot(); $('#gpT').textContent = money(t);
+    const g = f.given.value === '' ? null : Number(f.given.value);
+    $('#gpH').innerHTML = g == null ? '' : g > t ? `<span style="color:var(--ok)">Dư ${money(g - t)} → tip chung</span>` : g < t ? `<b style="color:var(--bad)">Thiếu ${money(t - g)}</b>` : '<span style="color:var(--ok)">✓ Đủ tiền</span>';
+  };
+  $$('[data-gp]', f).forEach((c) => (c.onchange = upd)); f.given.oninput = upd; upd();
+  $$('[data-gpm]', f).forEach((b) => (b.onclick = () => guard(b, async () => {
+    const s = sel(); if (!s.length) throw new Error('Tick ít nhất 1 người');
+    const r = await api('/pos/group-pay', { method: 'POST', body: { visit_ids: s.map((x) => x.id), method: b.dataset.gpm, given: f.given.value, tip: f.tip.value } });
+    closeModal(); toast(`Đã thu chung ${money(r.total)} (${b.dataset.gpm}) cho ${r.visits.length} người${r.tip ? ' · tip ' + money(r.tip) : ''}`); onDone && onDone();
+  })));
+}
 VIEWS.pos = async (main) => {
   const date = isOwner() && S.params.date ? S.params.date : S.today;
   const r = await api('/pos' + (date !== S.today ? '?date=' + date : ''));
@@ -707,7 +737,8 @@ VIEWS.pos = async (main) => {
     <div class="small muted pos-s">${kind === 'waiting' ? late(a) + ' ' : ''}${esc(a.service || '')}${a.service ? ' · ' : ''}${who(a)}</div>
     ${kind === 'waiting' ? `<div class="row"><button class="btn sm" data-in="${a.id}" title="Khách đã đến tiệm">✓ Đến</button><button class="btn sm primary" data-pay="${a.id}">💰 Thanh toán</button></div>` : ''}
     ${kind === 'serving' ? `<div class="row"><button class="btn primary" data-pay="${a.id}">💰 Thanh toán</button><button class="btn sm" data-out="${a.id}" title="Bấm nhầm">↶</button></div>` : ''}
-    ${kind === 'unpaid' ? `<div class="row"><span class="badge bad">Chưa trả</span>${a.visit_total != null ? `<b>${money(a.visit_total)}</b>` : ''}<button class="btn sm" data-vw="${a.visit_id}">Xem</button></div>` : ''}
+    ${kind === 'unpaid' && a.group_pay ? `<div class="row"><span class="badge warn">👨‍👩‍👧 Chờ trả chung</span>${a.visit_total != null ? `<b>${money(a.visit_total)}</b>` : ''}<button class="btn sm primary" data-gpay="1">💰 Thu chung</button></div>` : ''}
+    ${kind === 'unpaid' && !a.group_pay ? `<div class="row"><span class="badge bad">Chưa trả</span>${a.visit_total != null ? `<b>${money(a.visit_total)}</b>` : ''}<button class="btn sm" data-vw="${a.visit_id}">Xem</button></div>` : ''}
     ${kind === 'paid' ? `<div class="row"><span class="badge ok">✓ ${esc(a.payment_method || 'Đã thu')}</span>${a.visit_total != null ? `<b>${money(a.visit_total)}</b>` : ''}<button class="btn sm" data-vw="${a.visit_id}">${isOwner() ? 'Xem / sửa' : 'Hóa đơn'}</button></div>` : ''}
   </div>`;
   const col = (title, list, kind, empty) => `<div class="pos-col"><h3>${title} <span class="badge">${list.length}</span></h3>${list.map((a) => card(a, kind)).join('') || `<div class="small muted">${empty}</div>`}</div>`;
@@ -725,7 +756,7 @@ VIEWS.pos = async (main) => {
     g.list.push(d); g.left += d.debt;
   }
   main.innerHTML = header('🧾 Thu ngân', 'Ai cũng làm thu ngân được: khách đến bấm ✓, làm xong bấm 💰 Thanh toán. Sửa hóa đơn đã lưu vẫn chỉ Lãnh đạo.',
-    `<button class="btn primary" id="walk">💰 Khách vãng lai</button><button class="btn" id="spend">− Chi tiền</button><button class="btn" id="close">🔒 Kết ca</button>`) +
+    `<button class="btn primary" id="walk">💰 Khách vãng lai</button><button class="btn${r.group_pending ? ' primary' : ''}" id="gpay" title="Người nhà / người đi cùng trả 1 lần">👨‍👩‍👧 Thanh toán chung${r.group_pending ? ` (${r.group_pending})` : ''}</button><button class="btn" id="spend">− Chi tiền</button><button class="btn" id="close">🔒 Kết ca</button>`) +
     `${isOwner() ? `<div class="card"><div class="row"><input type="date" id="pd" value="${date}" style="width:auto">${date !== S.today ? '<button class="btn sm" id="tdy">Hôm nay</button>' : ''}<span class="small muted">${dmy(date)}</span></div></div>` : ''}
     ${tot}
     ${debtGroups.length ? `<div class="card"><h3>📝 Khách còn nợ <span class="badge bad">${money(r.debts.reduce((s, d) => s + d.debt, 0))}</span> <span class="small muted">${debtGroups.length} khách</span></h3>
@@ -763,6 +794,8 @@ VIEWS.pos = async (main) => {
     await checkout({ ...a, date: date }, reload);
   })));
   $('#walk').onclick = () => visitForm({ date: S.today }, reload);
+  $('#gpay').onclick = () => groupPay(reload).catch((e) => toast(e.message));
+  $$('[data-gpay]', main).forEach((b) => (b.onclick = () => groupPay(reload).catch((e) => toast(e.message))));
   // Tìm kiếm + lọc theo thợ (lọc ngay trên các ô); không thấy trong ngày → tìm trong danh bạ khách để thu tiền luôn
   let pst = '', tmr;
   const applyF = () => {
@@ -1789,7 +1822,8 @@ async function visitForm(v = {}, after) {
         <input type="number" name="pay2_amount" min="0" step="1000" placeholder="số tiền" value="${v.pay2_amount || ''}" style="width:130px"><span class="small muted" id="pay2Txt"></span></div>
       <div id="qrBox"></div>
       <div class="pay-give"><label for="paidAct">Khách đưa</label><input type="number" id="paidAct" min="0" step="1000" placeholder="trống = trả đủ"><span class="small" id="paidHint"></span></div>
-      <div id="shortBox"></div><input type="hidden" name="debt" value="${v.debt || ''}"></div>
+      <div id="shortBox"></div><input type="hidden" name="debt" value="${v.debt || ''}"><input type="hidden" name="group_pay" value="${v.group_pay ? 1 : ''}">
+      ${!v.debt_paid_at && !(v.debt_history || []).length ? `<div style="margin-top:8px"><button type="button" class="btn" id="gpBtn">👨‍👩‍👧 Thanh toán chung</button><div id="gpBox"></div></div>` : ''}</div>
     </div><div class="err"></div><div class="modal-foot">${isEdit && isOwner() ? '<button type="button" class="btn danger" id="delV">Xóa lượt</button><span class="spacer"></span>' : ''}
     <button type="button" class="btn" onclick="closeModal()">Hủy</button><button class="btn primary" id="vfSave">Lưu lượt làm</button></div></form>`, true);
   const f = $('#vf');
@@ -1829,7 +1863,7 @@ async function visitForm(v = {}, after) {
     const src = `https://img.vietqr.io/image/${encodeURIComponent(q.bank)}-${encodeURIComponent(q.account)}-compact2.png?amount=${amt}&addInfo=${encodeURIComponent(info)}&accountName=${encodeURIComponent(q.name)}`;
     box.innerHTML = `<div class="qr-pay"><img src="${src}" alt="QR chuyển khoản" loading="lazy"><div><b>Quét để chuyển ${money(amt)}</b><div class="small muted">${esc(q.bank)} · ${esc(q.account)}${q.name ? ' · ' + esc(q.name) : ''}</div><div class="small muted">Khách chuyển xong, kiểm tra tiền về rồi mới bấm Lưu.</div></div></div>`;
   };
-  $$('[data-pm]', f).forEach((b) => (b.onclick = () => { f.payment_method.value = b.dataset.pm; $$('[data-pm]', f).forEach((x) => x.classList.toggle('primary', x === b)); qrSync(); }));
+  $$('[data-pm]', f).forEach((b) => (b.onclick = () => { f.payment_method.value = b.dataset.pm; if (f.group_pay) f.group_pay.value = ''; $$('[data-pm]', f).forEach((x) => x.classList.toggle('primary', x === b)); qrSync(); }));
   $('#pay2Tg').onclick = () => { const box = $('#pay2Box'), on = box.style.display === 'none'; box.style.display = on ? '' : 'none'; if (!on) { f.pay2_method.value = ''; f.pay2_amount.value = ''; } $('#pay2Tg').textContent = on ? '− Bỏ trả 2 cách' : '+ Trả 2 cách'; qrSync(); };
   f.pay2_method.onchange = qrSync; f.pay2_amount.oninput = qrSync;
   const renderItems = () => {
@@ -2148,11 +2182,12 @@ async function visitForm(v = {}, after) {
   renderItems();
   if (!isEdit && !used.length) autoRecipe(); else renderUsed();
   loadCards(custSel && custSel.id);
+  let groupAfter = null;
   f.onsubmit = (e) => {
     e.preventDefault();
     guard($('#vfSave'), async () => {
       const pa = $('#paidAct').value;
-      if (pa !== '' && Number(pa) < due - debtNow()) throw new Error(`Khách đưa thiếu ${money(due - debtNow() - Number(pa))}: bấm "Ghi nợ" hoặc "Giảm giá" ở phần thanh toán`);
+      if (!f.group_pay.value && pa !== '' && Number(pa) < due - debtNow()) throw new Error(`Khách đưa thiếu ${money(due - debtNow() - Number(pa))}: bấm "Ghi nợ" hoặc "Giảm giá" ở phần thanh toán`);
       const d = formData(f);
       const body = { ...d, items: items.filter((i) => i.service_id || i.name || i.material_id).map((i) => (i.material_id ? { material_id: i.material_id, qty: i.qty || 1, price: i.price === '' ? null : Number(i.price), disc: i.disc || 0, staff_id: Number(i.staff_id) || null, assistant_id: i.assistant_id === '' || i.assistant_id == null ? null : Number(i.assistant_id) }
         : { service_id: i.service_id || null, name: i.name, price: i.price === '' ? null : Number(i.price), disc: i.disc || 0, staff_id: Number(i.staff_id) || null, assistant_id: i.assistant_id === '' || i.assistant_id == null ? null : Number(i.assistant_id) })), appointment_id: v.appointment_id };
@@ -2168,8 +2203,57 @@ async function visitForm(v = {}, after) {
         if (pa.length) await uploadPhotos(saved.customer_id, pa, 'after', saved.id);
       }
       closeModal(); toast(`Đã lưu lượt ${saved.code}: ${money(saved.total)}`); (after || route)(); refreshReminderBadge();
-      if (!isEdit) showReceipt(saved.id);
+      if (groupAfter) {
+        // Thu chung ngay: phiếu này + những người đã tick
+        try {
+          const r = await api('/pos/group-pay', { method: 'POST', body: { visit_ids: [saved.id, ...groupAfter.ids], method: groupAfter.method, given: groupAfter.given, tip: groupAfter.tip } });
+          toast(`Đã thu chung ${money(r.total)} (${groupAfter.method}) cho ${r.visits.length} người${r.tip ? ' · tip ' + money(r.tip) : ''}`); (after || route)();
+        } catch (er) { toast('Đã lưu phiếu (chờ trả chung) nhưng chưa thu được: ' + er.message + '. Thu ở Thu ngân › 👨‍👩‍👧 Thanh toán chung'); }
+      } else if (f.group_pay.value) toast('Đã lưu, chờ người nhà trả chung');
+      else if (!isEdit) showReceipt(saved.id);
     });
+  };
+  // Thanh toán chung: chỉ mở khi bấm. Gợi ý khách hôm nay (đã có phiếu chờ / còn nợ, có lịch chưa lập phiếu) + tìm khách để trả hộ
+  const gpb = $('#gpBtn');
+  if (gpb) gpb.onclick = async () => {
+    const box = $('#gpBox');
+    if (box.innerHTML) { box.innerHTML = ''; f.group_pay.value = v.group_pay ? 1 : ''; return; }
+    let data;
+    try { data = await api('/pos/group-pay/today'); } catch (er) { return toast(er.message); }
+    const me = () => Number(f.customer_id.value) || null;
+    const inv = data.invoices.filter((x) => x.id !== v.id);
+    const picked = new Set(inv.filter((x) => x.group_pay).map((x) => x.id));
+    const row = (x) => `<label class="stat-line" style="cursor:pointer;align-items:center;gap:8px"><input type="checkbox" data-gpi="${x.id}" ${picked.has(x.id) ? 'checked' : ''} style="width:auto;margin:0"><span style="flex:1"><b>${esc(x.name)}</b>${x.relation ? ` <span class="badge">${esc(x.relation)}</span>` : ''}
+      <div class="small muted">${x.today ? '' : dmy(x.date) + ' · '}${esc(x.code)} · ${esc(x.services || '')}${x.group_pay ? ' · chờ trả chung' : ' · đang nợ'}</div></span><b>${money(x.left)}</b></label>`;
+    const draw = () => {
+      const ppl = data.people.filter((p) => !p.customer_id || p.customer_id !== me());
+      const sel = inv.filter((x) => picked.has(x.id)).reduce((s, x) => s + x.left, 0);
+      box.innerHTML = `<div class="card" style="margin:8px 0 0;padding:10px">
+        ${inv.length ? `<div class="small"><b>Trả cùng cho:</b></div>${inv.map(row).join('')}` : ''}
+        ${ppl.length ? `<div class="small muted" style="margin-top:6px">Có lịch hôm nay, chưa lập phiếu (lập phiếu người đó, bấm 👨‍👩‍👧 → ⏳ Để người nhà trả):</div>
+          ${ppl.map((p) => `<div class="small">• ${esc(p.time || '')} ${esc(p.name || '')}${p.relation ? ' (' + esc(p.relation) + ')' : ''} · ${esc(p.service || '')} · ${esc(p.staff_name || '')}</div>`).join('')}` : ''}
+        <input id="gpQ" placeholder="🔍 Trả hộ khách khác: gõ tên / SĐT…" autocomplete="off" style="margin-top:6px"><div id="gpR"></div>
+        <div class="stat-line" style="margin-top:6px"><span>Phiếu này <b>${money(due)}</b>${sel ? ' + người khác <b>' + money(sel) + '</b>' : ''}</span><b style="font-size:18px">Tổng ${money(due + sel)}</b></div>
+        <div class="form-grid" style="margin:4px 0 0"><div><label>Khách đưa <span class="small muted">(trống = đủ, dư → tip)</span></label><input type="number" id="gpGiven" min="0" step="1000"></div><div><label>Tip chung thêm</label><input type="number" id="gpTip" min="0" step="1000"></div></div>
+        <div class="row" style="gap:6px;margin-top:8px;flex-wrap:wrap">${S.settings.payment_methods.slice(0, 3).map((m) => `<button type="button" class="btn primary" data-gpm="${esc(m)}">${payIcon(m)} Thu chung ${esc(payShort(m))}</button>`).join('')}
+          <button type="button" class="btn" id="gpLater">⏳ Để người nhà trả</button></div></div>`;
+      $$('[data-gpi]', box).forEach((c) => (c.onchange = () => { c.checked ? picked.add(Number(c.dataset.gpi)) : picked.delete(Number(c.dataset.gpi)); draw(); }));
+      let t;
+      $('#gpQ').oninput = () => { clearTimeout(t); t = setTimeout(async () => {
+        const q = $('#gpQ').value.trim(); if (q.length < 2) { $('#gpR').innerHTML = ''; return; }
+        const cs = (await api('/customers?limit=6&q=' + encodeURIComponent(q))).rows;
+        $('#gpR').innerHTML = cs.map((c) => `<button type="button" class="btn sm" data-gpc="${c.id}" style="margin:4px 4px 0 0">${esc(c.name)}${c.phone ? ' · ' + esc(c.phone.slice(-4)) : ''}</button>`).join('') || '<div class="small muted">Không thấy khách</div>';
+        $$('[data-gpc]', box).forEach((b) => (b.onclick = async () => {
+          const list = (await api('/pos/group-pay/customer/' + b.dataset.gpc)).filter((x) => x.id !== v.id);
+          if (!list.length) return toast('Khách này không có hóa đơn nào chưa trả. Lập phiếu cho khách đó trước, bấm 👨‍👩‍👧 → ⏳ Để người nhà trả');
+          for (const x of list) { if (!inv.some((y) => y.id === x.id)) inv.push(x); picked.add(x.id); }
+          draw();
+        }));
+      }, 250); };
+      $$('[data-gpm]', box).forEach((b) => (b.onclick = () => { f.group_pay.value = 1; groupAfter = { ids: [...picked], method: b.dataset.gpm, given: $('#gpGiven').value, tip: $('#gpTip').value }; f.requestSubmit(); }));
+      $('#gpLater').onclick = () => { f.group_pay.value = 1; groupAfter = null; f.requestSubmit(); };
+    };
+    draw();
   };
   const del = $('#delV');
   if (del) del.onclick = async () => {
