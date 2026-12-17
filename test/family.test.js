@@ -1287,3 +1287,22 @@ test('Thu nợ gộp theo khách: trả 1 lần trừ hóa đơn cũ nhất trư
   assert.equal(r.left, 0); assert.equal(D.openDebts(c).length, 0);
   for (const x of [a, b]) db.prepare("UPDATE visits SET status='deleted' WHERE id=?").run(x);
 });
+
+test('Khách nghi trùng: tên sai 1 chữ hiện cặp, gộp xong lần đồng bộ sau nhận đúng khách; Khác người không hỏi lại', () => {
+  const C = require('../server/custdup');
+  const owner = db.prepare("SELECT * FROM users WHERE role='owner' ORDER BY id").get();
+  const s = db.prepare("SELECT id FROM users WHERE role<>'owner' AND active=1 ORDER BY id").get().id;
+  const ins = (code, name) => db.prepare('INSERT INTO customers(code,name) VALUES (?,?)').run(code, name).lastInsertRowid;
+  const good = ins('KHDUP1', 'A Quân Lợn'), bad = ins('KHDUP2', 'quâm lợn'), other = ins('KHDUP3', 'Chị Quân Lợn');
+  const v = db.prepare("INSERT INTO visits(code,customer_id,date,main_staff_id,subtotal,total,cash_paid,payment_method,status) VALUES ('DUPV1',?,'2024-08-01',?,100000,100000,100000,'Tiền mặt','done')").run(bad, s).lastInsertRowid;
+  const has = (a, b) => C.suspects().some((p) => (p.a.id === a && p.b.id === b) || (p.a.id === b && p.b.id === a));
+  assert.ok(has(good, bad), 'tên sai 1 chữ → nghi trùng');
+  assert.ok(!has(good, other), 'anh ≠ chị → không ghép');
+  C.merge(bad, good, owner);
+  assert.equal(db.prepare('SELECT customer_id FROM visits WHERE id=?').get(v).customer_id, good);
+  assert.equal(db.prepare('SELECT deleted FROM customers WHERE id=?').get(bad).deleted, 1);
+  assert.equal(C.byAlias('Quâm Lợn'), good, 'lần sau ghi sai vẫn nhận đúng khách');
+  const x = ins('KHDUP4', 'Thanh Hương'), y = ins('KHDUP5', 'Thanh Hường');
+  assert.ok(has(x, y)); C.notDup(y, x, owner); assert.ok(!has(x, y));
+  db.prepare("UPDATE visits SET status='deleted' WHERE id=?").run(v);
+});

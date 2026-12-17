@@ -1373,6 +1373,32 @@ function EXPENSE_REST(main, r, reload) {
 };
 
 // ---------- Khách hàng ----------
+// Khách nghi trùng (sổ ghi sai tên → nhảy thêm khách): Lãnh đạo xem từng cặp, bấm Gộp hoặc Khác người
+async function dupCustomers(onDone) {
+  const list = await api('/customers/dup-suspects');
+  const card = (c) => `<div><b>${esc(c.name)}</b> <span class="small muted">${esc(c.code)}</span>${c.phone ? `<div class="small">📞 ${esc(c.phone)}</div>` : ''}
+    <div class="small muted">${c.visits} lượt${c.last_visit ? ' · gần nhất ' + dmy(c.last_visit) : ''}</div></div>`;
+  openModal(`🔗 Khách nghi trùng · ${list.length} cặp`, `<div class="small muted" style="margin-bottom:8px">Sổ ghi sai tên 1–2 chữ thì app tạo thêm khách. Xem từng cặp:
+    bấm <b>Giữ tên này</b> ở hồ sơ đúng → hồ sơ kia gộp vào (lượt làm, lịch, thẻ, nợ dồn sang). Tên viết sai được app nhớ, lần đồng bộ sau tự nhận đúng khách.
+    Khác người thì bấm <b>Khác người</b> để không hỏi lại.</div>
+    ${list.length ? list.map((x, i) => `<div class="totals" style="margin-bottom:8px" data-dup="${i}"><div class="small muted" style="margin-bottom:4px">${esc(x.why)}</div>
+      <div class="form-grid" style="margin:0">${card(x.a)}${card(x.b)}</div>
+      <div class="row" style="gap:6px;margin-top:6px;flex-wrap:wrap"><button class="btn sm primary" data-keep="${i}" data-k="a">✓ Giữ “${esc(x.a.name)}”</button>
+        <button class="btn sm primary" data-keep="${i}" data-k="b">✓ Giữ “${esc(x.b.name)}”</button><span class="spacer"></span><button class="btn sm" data-nd="${i}">Khác người</button></div></div>`).join('')
+    : '<div class="muted">Không thấy cặp nào nghi trùng 👍</div>'}`, true);
+  const done = (i, html) => { const box = $(`[data-dup="${i}"]`); box.style.opacity = 0.55; box.querySelector('.row').innerHTML = html; if (onDone) onDone(); };
+  $$('[data-keep]').forEach((b) => (b.onclick = () => guard(b, async () => {
+    const x = list[b.dataset.keep], keep = x[b.dataset.k], drop = b.dataset.k === 'a' ? x.b : x.a;
+    if (!confirm(`Gộp “${drop.name}” (${drop.visits} lượt) vào “${keep.name}”? Không tách lại được.`)) return;
+    await api('/customers/merge', { method: 'POST', body: { from: drop.id, to: keep.id } });
+    done(b.dataset.keep, `<span class="badge ok">✓ Đã gộp vào ${esc(keep.name)}</span>`); toast('Đã gộp khách');
+  })));
+  $$('[data-nd]').forEach((b) => (b.onclick = () => guard(b, async () => {
+    const x = list[b.dataset.nd];
+    await api('/customers/not-dup', { method: 'POST', body: { a: x.a.id, b: x.b.id } });
+    done(b.dataset.nd, '<span class="badge">Khác người – không hỏi lại</span>');
+  })));
+}
 VIEWS.customers = async (main) => {
   const q = S.params.q || '';
   const sf = S.params.staff || '';
@@ -1384,7 +1410,7 @@ VIEWS.customers = async (main) => {
       <td class="small formula-cell" title="${esc(c.formula || '')}">${c.formula ? esc(c.formula.length > 40 ? c.formula.slice(0, 40) + '…' : c.formula) : ''}</td>${isOwner() ? `<td class="num">${money(c.spend)}</td>` : ''}</tr>`).join('')
     : `<tr><td colspan="8" class="muted">Không thấy khách nào. Thử gõ ít chữ hơn, không cần dấu (vd: “huyen”) hoặc 4 số cuối SĐT.</td></tr>`;
   const moreHtml = () => r.total > r.rows.length ? `Đang hiện ${r.rows.length}/${r.total} — gõ tìm kiếm để lọc.` : '';
-  main.innerHTML = header('Khách hàng', `<span id="cTotal">${r.total}</span> khách`, `${isMgr() ? '<button class="btn" id="famSug">👨‍👩‍👧 Gợi ý người nhà</button>' : ''}${canMove ? '<button class="btn" id="moveC">🔄 Bàn giao khách</button>' : ''}<button class="btn primary" id="newC">+ Khách mới</button>`) +
+  main.innerHTML = header('Khách hàng', `<span id="cTotal">${r.total}</span> khách`, `${isOwner() ? '<button class="btn" id="dupSug">🔗 Khách nghi trùng</button>' : ''}${isMgr() ? '<button class="btn" id="famSug">👨‍👩‍👧 Gợi ý người nhà</button>' : ''}${canMove ? '<button class="btn" id="moveC">🔄 Bàn giao khách</button>' : ''}<button class="btn primary" id="newC">+ Khách mới</button>`) +
     `<div class="card"><div class="row"><input id="q" placeholder="🔍 Tìm tên (không cần dấu), SĐT, mã khách, công thức…" value="${esc(q)}" type="search" autocomplete="off" autocorrect="off" style="flex:1;min-width:220px">
       <select id="sf" style="width:auto"><option value="">Tất cả thợ</option><option value="mine" ${sf === 'mine' ? 'selected' : ''}>⭐ Khách của tôi</option>${activeStaff().map((u) => `<option value="${u.id}" ${String(u.id) === sf ? 'selected' : ''}>Khách của ${esc(u.full_name)}</option>`).join('')}<option value="none" ${sf === 'none' ? 'selected' : ''}>Chưa giao thợ</option></select></div></div>
     <div class="card"><div class="table-wrap cardify"><table><thead><tr><th>Mã</th><th>Tên khách</th><th>SĐT</th><th class="num">Lượt</th><th>Lần gần nhất</th><th>Thợ phụ trách</th><th>Công thức</th>${isOwner() ? '<th class="num">Tổng chi</th>' : ''}</tr></thead>
@@ -1414,6 +1440,7 @@ VIEWS.customers = async (main) => {
   bindRows();
   $('#newC').onclick = () => customerForm({}, (id) => go('customer', { id }));
   if ($('#famSug')) $('#famSug').onclick = () => familySuggest(() => VIEWS.customers(main));
+  if ($('#dupSug')) $('#dupSug').onclick = () => dupCustomers();
   if (canMove) $('#moveC').onclick = () => {
     const fromName = sf === 'none' ? 'chưa giao thợ' : 'của ' + staffName(Number(sf));
     const list = r.rows;

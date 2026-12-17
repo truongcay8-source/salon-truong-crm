@@ -540,6 +540,8 @@ function customerResolver(summary, user) {
       if (source === 'APP') { const c = byCode.get(code); if (c) return { id: c.id, how: 'code' }; }
     }
     if (phone) { const p = byPhone.get(phone); if (p) return { id: p.id, how: 'phone' }; }
+    // Tên viết sai đã từng được Lãnh đạo gộp (Khách nghi trùng) → nhận về khách đúng
+    if (name) { const al = require('./custdup').byAlias(name); if (al) { const c = db.prepare('SELECT phone FROM customers WHERE id=?').get(al); if (!phone || !c.phone || c.phone === phone) return { id: al, how: 'alias' }; } }
     if (name) {
       const n = norm(name);
       const hits = all().filter((c) => norm(c.name) === n && (!phone || !c.phone || c.phone === phone));
@@ -1215,4 +1217,4 @@ function dedupeCloneStaff() {
   if (n) closeUsedGifts();
   return n;
 }
-module.exports = { VERSION, dedupeSameDayChem, nameKey, staffClones, dedupeCloneStaff, unmergeCloneDupes, dedupeVisits, closeUsedGifts, mergeSamePhone, mergeSameVisits, mergeOrphanCustomers, dedupeAppointments, apptKey, importWorkbook, asDate, asTime };
+module.exports = { VERSION, mergeCustomer, dedupeSameDayChem, nameKey, staffClones, dedupeCloneStaff, unmergeCloneDupes, dedupeVisits, closeUsedGifts, mergeSamePhone, mergeSameVisits, mergeOrphanCustomers, dedupeAppointments, apptKey, importWorkbook, asDate, asTime };
