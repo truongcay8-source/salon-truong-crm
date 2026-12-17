@@ -665,10 +665,14 @@ const payShort = (m) => (/mặt/i.test(m) ? 'TM' : /khoản/i.test(m) ? 'CK' : /
 function debtPay(d, onDone) {
   const url = d.url || '/pos/debt/' + d.id;
   openModal('Thu nợ · ' + (d.name || d.code || ''), `<form id="dpf">
-    <div class="stat-line"><span>Hóa đơn ${esc(d.code || '')}${d.date ? ' · ' + dmy(d.date) : ''}</span><b style="color:var(--bad)">Còn nợ ${money(d.left)}</b></div>
-    ${d.paid ? `<div class="small muted">Đã trả trước: ${money(d.paid)}</div>` : ''}
+    ${d.list && d.list.length > 1 ? `<div class="small muted">Khách nợ <b>${d.list.length} lần</b> – trả bao nhiêu app tự trừ hóa đơn cũ nhất trước:</div>
+      ${d.list.map((x) => `<div class="stat-line small"><span>${dmy(x.date)} · ${esc(x.visit_code)}${x.debt_total > x.debt ? ' · đã trả ' + money(x.debt_total - x.debt) : ''}</span><span>${money(x.debt)}</span></div>`).join('')}
+      <div class="stat-line"><b>Tổng còn nợ</b><b style="color:var(--bad)">${money(d.left)}</b></div>`
+    : `<div class="stat-line"><span>Hóa đơn ${esc(d.code || '')}${d.date ? ' · ' + dmy(d.date) : ''}</span><b style="color:var(--bad)">Còn nợ ${money(d.left)}</b></div>
+    ${d.paid ? `<div class="small muted">Đã trả trước: ${money(d.paid)}</div>` : ''}`}
     <label style="margin-top:8px;display:block">Số tiền khách trả lần này (đ)<input name="amount" inputmode="numeric" value="${Number(d.left).toLocaleString('vi-VN')}"></label>
     <div class="small muted" id="dpTxt">Trả hết. Gõ số nhỏ hơn nếu khách chỉ trả 1 phần, phần còn lại vẫn treo nợ.</div>
+    ${isOwner() ? `<label style="margin-top:8px;display:block">Ngày khách trả <span class="small muted">(khách trả từ hôm trước mà chưa ghi → chọn đúng ngày đó)</span><input type="date" name="pdate" value="${S.today}" max="${S.today}"></label>` : ''}
     <div class="row" style="gap:6px;margin-top:10px;flex-wrap:wrap">${S.settings.payment_methods.slice(0, 3)
       .map((m) => `<button type="button" class="btn primary" data-dpm="${esc(m)}">${payIcon(m)} ${esc(payShort(m))}</button>`).join('')}</div>
     ${isOwner() ? `<hr><div class="small muted">Khách <b>không phải trả</b> số tiền trên (bỏ nợ): ghi thành giảm giá, doanh số và hoa hồng thợ tính lại theo số thực thu.</div>
@@ -681,7 +685,7 @@ function debtPay(d, onDone) {
     $('#dpTxt').innerHTML = a > d.left ? `<span style="color:var(--bad)">Lớn hơn số còn nợ ${money(d.left)}</span>` : a && a < d.left ? `Trả 1 phần · còn nợ lại <b>${money(d.left - a)}</b>` : 'Trả hết.';
   };
   const send = (b, body, msg) => guard(b, async () => {
-    const x = await api(url, { method: 'POST', body: { ...body, amount: amt() || d.left } });
+    const x = await api(url, { method: 'POST', body: { ...body, amount: amt() || d.left, date: f.pdate ? f.pdate.value : undefined } });
     closeModal(); toast(msg(x)); if (onDone) onDone(x);
   });
   $$('[data-dpm]', f).forEach((b) => (b.onclick = () => send(b, { method: b.dataset.dpm },
@@ -713,13 +717,21 @@ VIEWS.pos = async (main) => {
       <div class="kpi"><div class="l">Tiền thực thu</div><div class="v">${money(T.money_in)}</div><div class="s">${Object.entries(T.by_method).filter(([, v]) => v).map(([k, v]) => esc(k) + ' ' + money(v)).join(' · ')}</div></div>
       <div class="kpi"><div class="l">Bán thẻ</div><div class="v">${money(T.card_sales)}</div><div class="s">tip ${money(T.tips)}</div></div>
       ${T.unpaid ? `<div class="kpi"><div class="l">Khách chưa trả</div><div class="v" style="color:var(--bad,#c0392b)">${money(T.unpaid)}</div></div>` : ''}</div></div>` : '';
+  // Nợ gộp theo khách: khách nợ nhiều lần → 1 dòng, tổng phải thu
+  const debtGroups = [];
+  for (const d of r.debts || []) {
+    let g = debtGroups.find((x) => x.customer_id === d.customer_id);
+    if (!g) debtGroups.push((g = { customer_id: d.customer_id, name: d.name, phone: d.phone, list: [], left: 0 }));
+    g.list.push(d); g.left += d.debt;
+  }
   main.innerHTML = header('🧾 Thu ngân', 'Ai cũng làm thu ngân được: khách đến bấm ✓, làm xong bấm 💰 Thanh toán. Sửa hóa đơn đã lưu vẫn chỉ Lãnh đạo.',
     `<button class="btn primary" id="walk">💰 Khách vãng lai</button><button class="btn" id="spend">− Chi tiền</button><button class="btn" id="close">🔒 Kết ca</button>`) +
     `${isOwner() ? `<div class="card"><div class="row"><input type="date" id="pd" value="${date}" style="width:auto">${date !== S.today ? '<button class="btn sm" id="tdy">Hôm nay</button>' : ''}<span class="small muted">${dmy(date)}</span></div></div>` : ''}
     ${tot}
-    ${r.debts && r.debts.length ? `<div class="card"><h3>📝 Khách còn nợ <span class="badge bad">${money(r.debts.reduce((s, d) => s + d.debt, 0))}</span></h3>
-      ${r.debts.map((d) => `<div class="stat-line debt-line"><span><b>${esc(d.name)}</b> <span class="small muted">${dmy(d.date)} · ${esc(d.visit_code)}${d.staff_name ? ' · ' + esc(d.staff_name) : ''}${d.debt_total > d.debt ? ' · đã trả ' + money(d.debt_total - d.debt) : ''}</span></span>
-        <span class="row" style="gap:4px;justify-content:flex-end"><b style="color:var(--bad)">${money(d.debt)}</b><button class="btn sm primary" data-debt="${d.visit_id}">💰 Thu nợ</button></span></div>`).join('')}</div>` : ''}
+    ${debtGroups.length ? `<div class="card"><h3>📝 Khách còn nợ <span class="badge bad">${money(r.debts.reduce((s, d) => s + d.debt, 0))}</span> <span class="small muted">${debtGroups.length} khách</span></h3>
+      ${debtGroups.map((g) => `<div class="stat-line debt-line"><span><b>${esc(g.name)}</b>${g.phone ? ` <span class="small muted">${esc(g.phone)}</span>` : ''}
+          <div class="small muted">${g.list.length > 1 ? `<b>Nợ ${g.list.length} lần:</b> ` : ''}${g.list.map((d) => `${dmy(d.date)} ${esc(d.visit_code)} ${money(d.debt)}${d.debt_total > d.debt ? ' (đã trả ' + money(d.debt_total - d.debt) + ')' : ''}`).join(' · ')}${g.list[0].staff_name ? ' · ' + esc(g.list[0].staff_name) : ''}</div></span>
+        <span class="row" style="gap:4px;justify-content:flex-end"><b style="color:var(--bad)">${money(g.left)}</b><button class="btn sm primary" data-debtc="${g.customer_id}">💰 Thu nợ</button></span></div>`).join('')}</div>` : ''}
     <div class="card pos-find"><input id="pq" type="search" placeholder="🔍 Tìm khách: tên, SĐT, thợ, dịch vụ…" autocomplete="off">
       <div class="chips" id="pst"><button class="chip on" data-pst="">Tất cả thợ</button>${[...new Set(r.waiting.concat(r.serving, r.unpaid, r.paid).map((a) => a.staff_name).filter(Boolean))].map((n) => `<button class="chip" data-pst="${esc(n)}">${esc(n)}</button>`).join('')}</div>
       <div id="pfind"></div></div>
@@ -769,8 +781,10 @@ VIEWS.pos = async (main) => {
   };
   $('#pq').oninput = applyF;
   if (S.params.q) { $('#pq').value = S.params.q; applyF(); }
-  $$('[data-debt]', main).forEach((b) => (b.onclick = () => { const d = r.debts.find((x) => String(x.visit_id) === b.dataset.debt);
-    debtPay({ id: d.visit_id, code: d.visit_code, date: d.date, name: d.name, left: d.debt, paid: d.debt_total - d.debt }, reload); }));
+  $$('[data-debtc]', main).forEach((b) => (b.onclick = () => { const g = debtGroups.find((x) => String(x.customer_id) === b.dataset.debtc);
+    const d = g.list[0];
+    debtPay(g.list.length > 1 ? { name: g.name, left: g.left, list: g.list, url: '/pos/debt-customer/' + g.customer_id }
+      : { id: d.visit_id, code: d.visit_code, date: d.date, name: d.name, left: d.debt, paid: d.debt_total - d.debt }, reload); }));
   $$('[data-pst]', main).forEach((b) => (b.onclick = () => { pst = b.dataset.pst; $$('[data-pst]', main).forEach((x) => x.classList.toggle('on', x === b)); applyF(); }));
   $$('[data-vw]', main).forEach((b) => (b.onclick = () => guard(b, async () => { if (isOwner()) visitForm(await api('/visits/' + b.dataset.vw), reload); else showReceipt(Number(b.dataset.vw)); })));
   if ($('#pd')) $('#pd').onchange = (e) => e.target.value && go('pos', { date: e.target.value });

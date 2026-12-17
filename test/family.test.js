@@ -1267,3 +1267,23 @@ test('Thu nợ: trả 1 phần nhiều lần, không phải trả (bỏ nợ), �
   assert.equal(L.heldAmount(pv, td), 300000);
   for (const x of [id, p]) db.prepare("UPDATE visits SET status='deleted' WHERE id=?").run(x);
 });
+
+test('Thu nợ gộp theo khách: trả 1 lần trừ hóa đơn cũ nhất trước; Lãnh đạo ghi ngày trả cũ', () => {
+  const L = require('../server/logic'); const D = require('../server/debts');
+  const owner = db.prepare("SELECT * FROM users WHERE role='owner' ORDER BY id").get();
+  const s = db.prepare("SELECT id FROM users WHERE role<>'owner' AND active=1 ORDER BY id").get().id;
+  const c = db.prepare("INSERT INTO customers(code,name,phone) VALUES ('KHNO1','Bảo nợ','0911222333')").run().lastInsertRowid;
+  const ins = (code, date, debt) => db.prepare("INSERT INTO visits(code,customer_id,date,time,main_staff_id,subtotal,surcharge,discount,total,card_paid,cash_paid,payment_method,debt,main_commission,assistant_commission,tip,status) VALUES (?,?,?,'10:00',?,?,0,0,?,0,0,NULL,?,0,0,0,'done')").run(code, c, date, s, debt, debt, debt).lastInsertRowid;
+  const a = ins('NO-A', '2024-07-01', 300000), b = ins('NO-B', '2024-07-05', 500000);
+  assert.equal(D.openDebts(c).length, 2);
+  assert.throws(() => D.settleCustomer(c, { amount: 900000, method: 'Tiền mặt' }, owner), /chỉ còn nợ/);
+  assert.throws(() => D.settleCustomer(c, { amount: 100000, method: 'Tiền mặt', date: '2024-07-10' }, { id: s, role: 'staff' }), /Lãnh đạo/);
+  let r = D.settleCustomer(c, { amount: 400000, method: 'Tiền mặt', date: '2024-07-10' }, owner);
+  assert.equal(r.amount, 400000); assert.equal(r.left, 400000);
+  assert.equal(db.prepare('SELECT debt_paid_at FROM visits WHERE id=?').get(a).debt_paid_at, '2024-07-10', 'hóa đơn cũ trả hết trước');
+  assert.equal(D.left(db.prepare('SELECT * FROM visits WHERE id=?').get(b)), 400000);
+  assert.equal(L.salesReport('2024-07-10', '2024-07-10', { role: 'owner' }).summary.debt_in, 400000, 'tiền tính đúng ngày khách trả');
+  r = D.settleCustomer(c, { method: 'Chuyển khoản' }, owner);
+  assert.equal(r.left, 0); assert.equal(D.openDebts(c).length, 0);
+  for (const x of [a, b]) db.prepare("UPDATE visits SET status='deleted' WHERE id=?").run(x);
+});

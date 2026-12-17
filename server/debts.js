@@ -37,11 +37,21 @@ class HttpError extends Error { constructor(status, msg) { super(msg); this.stat
 const bad = (m) => new HttpError(400, m);
 
 // opts: { amount (0/rỗng = trả hết phần còn), method, waive (true = không phải trả), note, date }
+function payDate(opts, user, minDate) {
+  const L = require('./logic');
+  const today = L.today();
+  if (!opts.date || opts.date === today) return today;
+  // Lãnh đạo ghi lại khoản khách đã trả từ ngày trước (vd trả trên sổ mà app chưa ghi) → tiền tính đúng ngày đó
+  if (user.role !== 'owner') throw new HttpError(403, 'Chỉ Lãnh đạo ghi ngày trả khác hôm nay');
+  if (!L.isDate(opts.date) || opts.date > today) throw bad('Ngày trả không hợp lệ');
+  if (minDate && opts.date < minDate) throw bad('Ngày trả phải từ ngày làm ' + minDate + ' trở đi');
+  return opts.date;
+}
 function settle(visitId, opts, user) {
-  const today = require('./logic').today();
   return db.transaction(() => {
     let v = db.prepare("SELECT * FROM visits WHERE id=? AND status='done'").get(visitId);
     if (!v) throw new HttpError(404, 'Không tìm thấy hóa đơn');
+    const today = payDate(opts, user, v.date);
     let pinkNow = false;
     if (isPink(v) && !(v.debt > 0 && !v.debt_paid_at)) {
       // Ô hồng → thành khoản nợ để trả từng phần / bỏ
@@ -72,7 +82,8 @@ function settle(visitId, opts, user) {
     const after = left(db.prepare('SELECT * FROM visits WHERE id=?').get(v.id));
     if (after <= 0) {
       const lastPay = db.prepare("SELECT method FROM debt_payments WHERE visit_id=? AND kind='pay' ORDER BY id DESC LIMIT 1").get(v.id);
-      db.prepare('UPDATE visits SET debt_paid_at=?, debt_paid_method=?, debt_paid_by=? WHERE id=?').run(today, lastPay ? lastPay.method : null, user.id, v.id);
+      const lastDate = db.prepare('SELECT MAX(date) d FROM debt_payments WHERE visit_id=?').get(v.id).d || today;
+      db.prepare('UPDATE visits SET debt_paid_at=?, debt_paid_method=?, debt_paid_by=? WHERE id=?').run(lastDate, lastPay ? lastPay.method : null, user.id, v.id);
       db.prepare("UPDATE appointments SET pay_note=? WHERE visit_id=? AND pay_note='Chưa thanh toán'").run(lastPay ? lastPay.method : 'Bỏ nợ', v.id);
     }
     audit(user.id, opts.waive ? 'debt_waive' : 'debt_paid', 'visit', v.id, { amount: amt, method, left: after, from_pink: pinkNow || undefined, note });
@@ -80,4 +91,31 @@ function settle(visitId, opts, user) {
   })();
 }
 
-module.exports = { settle, left, paid, history, isPink, LEFT_SQL, HttpError };
+// Khách nợ nhiều hóa đơn: trả 1 lần, app tự trừ hóa đơn CŨ NHẤT trước
+function openDebts(customerId) {
+  return db.prepare(`SELECT v.*, ${LEFT_SQL} debt_left FROM visits v WHERE v.customer_id=? AND v.status='done' AND v.debt>0 AND v.debt_paid_at IS NULL
+    ORDER BY v.date, v.time, v.id`).all(customerId).filter((v) => v.debt_left > 0);
+}
+function settleCustomer(customerId, opts, user) {
+  return db.transaction(() => {
+    const list = openDebts(customerId);
+    if (!list.length) throw bad('Khách này không còn nợ');
+    const total = list.reduce((s, v) => s + v.debt_left, 0);
+    const want = Math.round(Number(opts.amount) || 0);
+    if (want < 0) throw bad('Số tiền không hợp lệ');
+    let rest = want > 0 ? want : total;
+    if (rest > total) throw bad('Khách chỉ còn nợ ' + total.toLocaleString('vi-VN') + 'đ');
+    const done = [];
+    for (const v of list) {
+      if (rest <= 0) break;
+      const a = Math.min(rest, v.debt_left);
+      settle(v.id, { ...opts, amount: a }, user);
+      done.push({ code: v.code, amount: a });
+      rest -= a;
+    }
+    const paidNow = done.reduce((s, x) => s + x.amount, 0);
+    return { ok: true, amount: paidNow, left: total - paidNow, waived: !!opts.waive, visits: done };
+  })();
+}
+
+module.exports = { settle, settleCustomer, openDebts, left, paid, history, isPink, LEFT_SQL, HttpError };

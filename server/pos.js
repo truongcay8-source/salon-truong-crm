@@ -121,7 +121,12 @@ function mount(app, { OWNER }) {
     const v = db.prepare("SELECT id, debt, debt_paid_at, payment_method, note, cash_paid FROM visits WHERE id=? AND status='done'").get(int(req.params.id));
     if (!v || !(v.debt > 0)) throw bad('Lượt này không có nợ');
     const b = req.body || {};
-    res.json(require('./debts').settle(v.id, { amount: b.amount, method: b.method, waive: !!b.waive, note: b.note }, req.user));
+    res.json(require('./debts').settle(v.id, { amount: b.amount, method: b.method, waive: !!b.waive, note: b.note, date: b.date }, req.user));
+  });
+  // Khách nợ nhiều hóa đơn: thu 1 lần, tự trừ hóa đơn cũ nhất trước
+  app.post('/api/pos/debt-customer/:cid', (req, res) => {
+    const b = req.body || {};
+    res.json(require('./debts').settleCustomer(int(req.params.cid), { amount: b.amount, method: b.method, waive: !!b.waive, note: b.note, date: b.date }, req.user));
   });
   // Kết ca: nhập số tiền mặt đếm được (đếm mù). Ai cũng gửi được, mỗi người nhiều lần (lần sau là đếm lại)
   app.post('/api/pos/close', (req, res) => {
