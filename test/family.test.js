@@ -1324,6 +1324,31 @@ test('Lãnh đạo sửa / xóa lần trả nợ đã ghi (vd trả ngày 15 mà
   db.prepare("UPDATE visits SET status='deleted' WHERE id=?").run(id);
 });
 
+test('Người nhà trả chung: mỗi người 1 hóa đơn chờ, thu 1 lần → thành đã thu hôm nay, dư → tip', () => {
+  const L = require('../server/logic'); const G = require('../server/grouppay');
+  const owner = db.prepare("SELECT * FROM users WHERE role='owner' ORDER BY id").get();
+  const s = db.prepare("SELECT id FROM users WHERE role<>'owner' AND active=1 ORDER BY id").get().id;
+  const svc = db.prepare('SELECT * FROM services WHERE active=1 ORDER BY id').get();
+  const td = L.today();
+  const mk = (n) => db.prepare('INSERT INTO customers(code,name) VALUES (?,?)').run('KHGP' + n, 'GP ' + n).lastInsertRowid;
+  const a = { id: 0 }; a.id = L.saveVisit({ customer_id: mk(1), date: td, time: '10:00', main_staff_id: s, items: [{ service_id: svc.id, price: 300000 }], group_pay: 1 }, owner);
+  const b = { id: 0 }; b.id = L.saveVisit({ customer_id: mk(2), date: td, time: '10:05', main_staff_id: s, items: [{ service_id: svc.id, price: 200000 }], group_pay: '1' }, owner);
+  const va = db.prepare('SELECT * FROM visits WHERE id=?').get(a.id);
+  assert.equal(va.group_pay, 1); assert.equal(va.cash_paid, 0); assert.equal(va.debt, 300000);
+  const c = G.candidates(owner).filter((x) => x.group_pay);
+  assert.deepEqual(c.map((x) => x.id).sort(), [a.id, b.id].sort());
+  assert.throws(() => G.pay({ visit_ids: [a.id, b.id], method: 'Chuyển khoản', given: 400000 }, owner), /thiếu/);
+  const r = G.pay({ visit_ids: [a.id, b.id], method: 'Chuyển khoản', given: 550000 }, owner);
+  assert.equal(r.total, 500000); assert.equal(r.tip, 50000);
+  for (const id of [a.id, b.id]) {
+    const v = db.prepare('SELECT * FROM visits WHERE id=?').get(id);
+    assert.equal(v.debt, 0); assert.equal(v.group_pay, 0); assert.equal(v.payment_method, 'Chuyển khoản'); assert.equal(v.cash_paid, v.total);
+  }
+  assert.equal(db.prepare('SELECT tip FROM visits WHERE id=?').get(a.id).tip, 50000);
+  assert.throws(() => G.pay({ visit_ids: [a.id], method: 'Tiền mặt' }, owner), /thu rồi/);
+  for (const id of [a.id, b.id]) db.prepare("UPDATE visits SET status='deleted' WHERE id=?").run(id);
+});
+
 test('Nhập bảng lương từ Excel: tổng thu nhập = file, ứng = tip đã trả, thực nhận = còn phải trả; chốt luôn', async () => {
   const P = require('../server/payroll');
   const ExcelJS = require('exceljs');

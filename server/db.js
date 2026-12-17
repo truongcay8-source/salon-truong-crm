@@ -441,6 +441,8 @@ db.prepare("UPDATE visits SET discount_reason='Ưu đãi đặc biệt – giả
   if (!ic.includes('list_price')) db.exec('ALTER TABLE visit_items ADD COLUMN list_price INTEGER');
   if (!ic.includes('disc')) db.exec('ALTER TABLE visit_items ADD COLUMN disc INTEGER NOT NULL DEFAULT 0');
   if (!db.prepare('PRAGMA table_info(visits)').all().some((c) => c.name === 'line_disc')) db.exec('ALTER TABLE visits ADD COLUMN line_disc INTEGER NOT NULL DEFAULT 0');
+  // Vinh 17/12: người nhà trả chung – hóa đơn chờ trả chung (tạm ghi nợ cả hóa đơn, thu 1 lần ở Thu ngân)
+  if (!db.prepare('PRAGMA table_info(visits)').all().some((c) => c.name === 'group_pay')) db.exec('ALTER TABLE visits ADD COLUMN group_pay INTEGER NOT NULL DEFAULT 0');
 }
 module.exports = {
   diffObj, db, DATA_DIR, getSettings, num, audit, nextCode, GROUPS, GIFT_CARD };

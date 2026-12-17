@@ -232,6 +232,9 @@ function saveVisit(input, user, existing, opts = {}) {
   let debt = Math.max(0, int(input.debt) || 0);
   // Đã trả xong hoặc đã trả 1 phần → giữ nguyên số nợ (sửa qua Thu nợ)
   if (!isNew && (existing.debt_paid_at || db.prepare('SELECT 1 FROM debt_payments WHERE visit_id=?').get(existing.id))) debt = existing.debt || 0;
+  // Người nhà trả chung: cả phần phải trả treo lại, thu 1 lần cho cả nhóm ở Thu ngân (pos group-pay)
+  const groupPay = input.group_pay && (isNew || !(existing.debt_paid_at || db.prepare('SELECT 1 FROM debt_payments WHERE visit_id=?').get(existing.id))) ? 1 : 0;
+  if (groupPay) debt = total - cardPaid;
   if (debt > total - cardPaid) throw bad('Số nợ lớn hơn số khách phải trả');
   const cashPaid = total - cardPaid - debt;
   const methods = getSettings().payment_methods.split(',').map((s) => s.trim());
@@ -272,7 +275,7 @@ function saveVisit(input, user, existing, opts = {}) {
   const row = {
     customer_id: customerId, date, time: str(input.time), main_staff_id: mainStaff, assistant_id: assistant,
     subtotal, surcharge, discount, discount_reason: str(input.discount_reason), total, line_disc: lineDiscTotal,
-    card_id: cardId, card_paid: cardPaid, cash_paid: cashPaid, payment_method: cashPaid > 0 ? pm : null, pay2_method: pay2Method, pay2_amount: pay2Amount, debt,
+    card_id: cardId, card_paid: cardPaid, cash_paid: cashPaid, payment_method: cashPaid > 0 ? pm : null, pay2_method: pay2Method, pay2_amount: pay2Amount, debt, group_pay: groupPay,
     tip: Math.max(0, int(input.tip)), tip_private: Math.max(0, int(input.tip_private)),
     tip_private_to: int(input.tip_private) > 0 ? int(input.tip_private_to) || mainStaff : null, main_commission: mainCommission, assistant_commission: assistantCommission,
     surcharge_main: sc.main, surcharge_assist: sc.assist,

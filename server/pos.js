@@ -57,29 +57,31 @@ function expectedCash(date) {
 function board(date, user) {
   const seeMoney = user.role === 'owner'; // Vinh 26/11: tiền lượt người khác chỉ Lãnh đạo thấy
   const appts = db.prepare(`SELECT a.id, a.time, a.status, a.service, a.visit_id, a.staff_id, a.assistant_id, a.customer_id, a.pay_note,
-      COALESCE(c.name, a.guest_name) name, COALESCE(c.phone, a.guest_phone) phone, c.code customer_code, u.full_name staff_name, v.id v_live, v.cash_paid v_cash, v.card_paid v_card, v.total visit_total, v.code visit_code, v.payment_method, v.main_staff_id v_main, v.assistant_id v_asst
+      COALESCE(c.name, a.guest_name) name, COALESCE(c.phone, a.guest_phone) phone, c.code customer_code, u.full_name staff_name, v.id v_live, v.cash_paid v_cash, v.card_paid v_card, v.total visit_total, v.code visit_code, v.payment_method, v.group_pay v_group, v.main_staff_id v_main, v.assistant_id v_asst
     FROM appointments a LEFT JOIN customers c ON c.id=a.customer_id LEFT JOIN users u ON u.id=a.staff_id LEFT JOIN visits v ON v.id=a.visit_id AND v.status='done'
     WHERE a.date=? AND a.status IN ('booked','arrived','done') ORDER BY a.time, a.id`).all(date);
-  const walk = db.prepare(`SELECT v.id visit_id, v.code visit_code, v.time, v.total visit_total, v.payment_method, v.main_staff_id v_main, v.assistant_id v_asst, c.name, c.phone, u.full_name staff_name,
+  const walk = db.prepare(`SELECT v.id visit_id, v.code visit_code, v.time, v.total visit_total, v.payment_method, v.group_pay, v.main_staff_id v_main, v.assistant_id v_asst, c.name, c.phone, u.full_name staff_name,
       (SELECT GROUP_CONCAT(name, ' + ') FROM visit_items WHERE visit_id=v.id) service
     FROM visits v JOIN customers c ON c.id=v.customer_id LEFT JOIN users u ON u.id=v.main_staff_id
     WHERE v.status='done' AND v.date=? AND NOT EXISTS (SELECT 1 FROM appointments a WHERE a.visit_id=v.id) ORDER BY v.time, v.id`).all(date);
   const mask = (r) => { const own = r.v_main === user.id || r.v_asst === user.id; const { v_main, v_asst, v_live, v_cash, v_card, ...x } = r; void v_main; void v_asst; void v_live; void v_cash; void v_card; return seeMoney || own ? x : { ...x, visit_total: null }; };
   // Sổ ghi ô hồng nhưng hóa đơn đã trừ thẻ hết (không còn tiền phải thu) → coi như đã thu
-  const paid = (r) => !!r.visit_id && !(r.pay_note === 'Chưa thanh toán' && !r.payment_method && !(r.v_card > 0 && !(r.v_cash > 0)));
+  const paid = (r) => !!r.visit_id && !r.group_pay && !(r.pay_note === 'Chưa thanh toán' && !r.payment_method && !(r.v_card > 0 && !(r.v_cash > 0)));
   const out = { date, waiting: [], serving: [], unpaid: [], paid: [] };
   for (const a of appts) {
     // Hóa đơn của lịch đã bị xóa → lịch quay về "Đang phục vụ" để thu tiền lại
+    a.group_pay = a.v_group ? 1 : 0; delete a.v_group;
     if (a.visit_id && !a.v_live) { a.visit_id = null; a.visit_total = null; a.visit_code = null; a.payment_method = null; a.status = 'arrived'; }
     if (!a.visit_id) { if (a.status !== 'done') (a.status === 'arrived' ? out.serving : out.waiting).push(mask(a)); }
     else (paid(a) ? out.paid : out.unpaid).push(mask(a));
   }
-  for (const v of walk) out.paid.push(mask({ ...v, walk_in: true }));
+  for (const v of walk) (v.group_pay ? out.unpaid : out.paid).push(mask({ ...v, walk_in: true }));
   out.paid.sort((a, b) => String(a.time || '').localeCompare(String(b.time || '')));
   // Khách còn nợ (mọi ngày) → thu ngân thu nợ
   out.debts = db.prepare(`SELECT v.id visit_id, v.code visit_code, v.date, v.time, v.debt debt_total, ${require('./debts').LEFT_SQL} debt, c.id customer_id, c.name, c.phone, u.full_name staff_name
     FROM visits v JOIN customers c ON c.id=v.customer_id LEFT JOIN users u ON u.id=v.main_staff_id
-    WHERE v.status='done' AND v.debt>0 AND v.debt_paid_at IS NULL ORDER BY v.date, v.time`).all().filter((d) => d.debt > 0);
+    WHERE v.status='done' AND v.debt>0 AND v.debt_paid_at IS NULL AND NOT (v.group_pay=1 AND v.date=?) ORDER BY v.date, v.time`).all(L.today()).filter((d) => d.debt > 0);
+  out.group_pending = require('./grouppay').candidates(user).filter((x) => x.group_pay).length;
   // Khách còn thẻ tri ân chưa dùng → nhắc thu ngân trừ thẻ
   const giftLeft = db.prepare(`SELECT COALESCE(SUM(c.value + COALESCE((SELECT SUM(amount) FROM card_txns t WHERE t.card_id=c.id),0)),0) s
     FROM cards c WHERE c.customer_id=? AND c.sale_type='gift' AND c.status='active'`);
@@ -137,6 +139,11 @@ function mount(app, { OWNER }) {
     res.json(require('./debts').deletePayment(int(req.params.id), req.user));
   });
   // Kết ca: nhập số tiền mặt đếm được (đếm mù). Ai cũng gửi được, mỗi người nhiều lần (lần sau là đếm lại)
+  // Người nhà trả chung: danh sách hóa đơn chờ + thu 1 lần
+  app.get('/api/pos/group-pay', (req, res) => res.json(require('./grouppay').candidates(req.user)));
+  app.get('/api/pos/group-pay/today', (req, res) => { const G = require('./grouppay'); res.json({ invoices: G.candidates(req.user), people: G.todayPeople() }); });
+  app.get('/api/pos/group-pay/customer/:id', (req, res) => res.json(require('./grouppay').openFor(int(req.params.id))));
+  app.post('/api/pos/group-pay', (req, res) => res.json(require('./grouppay').pay(req.body || {}, req.user)));
   app.post('/api/pos/close', (req, res) => {
     const b = req.body || {};
     const counted = Math.round(Number(String(b.counted ?? '').replace(/[^\d]/g, '')));
