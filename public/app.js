@@ -1652,8 +1652,6 @@ async function visitForm(v = {}, after) {
     <div><label>Người nhận khách *</label><select name="main_staff_id" required>${staffOptions(v.main_staff_id || (!isMgr() ? S.me.id : null))}</select><input type="hidden" name="assistant_id" value=""></div>
     <div class="full"><label>Dịch vụ – mỗi dòng chọn <b>ai làm chính</b> và <b>ai phụ</b> (hoa hồng tính theo từng dòng)</label><div id="items"></div><div class="small who-did" id="whoDid"></div><div class="row"><div style="flex:1;min-width:200px" id="vSvcS"></div><button type="button" class="btn sm" id="addItem">+ Thêm dòng</button><button type="button" class="btn sm" id="scanItem">📷 Quét SP bán</button></div>
       ${S.materials.length ? `<div class="prd-box"><input id="vPrdQ" placeholder="🛍 Bán sản phẩm: gõ tên / mã (vd: reuzel, sáp, gel…)" autocomplete="off"><div id="vPrdL" class="prd-list hidden"></div></div>` : ''}</div>
-    ${S.materials.some((m) => m.kind === 'service') ? `<div class="full"><label>🧪 Hóa chất đã dùng (ghi để tính giá cốt, trừ kho)</label><div id="used"></div>
-      <div class="row"><button type="button" class="btn sm" id="addUsed">+ Thêm hóa chất</button><button type="button" class="btn sm" id="recipeFill">↻ Lấy theo định mức dịch vụ</button><button type="button" class="btn sm" id="formulaFill">🧪 Tính từ công thức</button></div></div>` : ''}
     <div><label>Phụ thu</label><input type="number" name="surcharge" min="0" step="1000" value="${v.surcharge || ''}"></div>
     <div><label>Giảm giá</label><div class="row" style="gap:6px;flex-wrap:nowrap"><input type="number" name="discount" min="0" step="1000" value="${v.discount || ''}" style="flex:1;min-width:0">
       <input type="number" id="discPct" min="0" max="100" step="1" placeholder="%" title="Giảm theo % tiền dịch vụ" style="width:70px"><span class="muted">%</span></div>
@@ -1664,6 +1662,22 @@ async function visitForm(v = {}, after) {
       <datalist id="reasons"><option value="Khách quen"><option value="Khách giới thiệu"><option value="Khuyến mãi"><option value="Bù lỗi dịch vụ"><option value="Ưu đãi đặc biệt"><option value="Trẻ em dưới 13 tuổi (giảm 50%)"></datalist></div>
     <div id="cardBox" class="full"></div>
     <div class="full"><div class="totals" id="tot"></div></div>
+    <details class="full hairbox" id="hairBox"><summary>💇 Lưu ý khách & thông tin tóc <span class="small muted" id="hairSum">(bấm để mở)</span></summary>
+      <div id="fHint" style="margin-top:6px"></div>
+      <div class="form-grid" style="margin:6px 0 0">
+    <div class="full"><label>Tình trạng tóc trước khi làm</label>${hairChips()}<textarea name="hair_before">${esc(v.hair_before || '')}</textarea></div>
+    <div class="full"><label>Mong muốn của khách</label><input name="wish" value="${esc(v.wish || '')}"></div>
+    <div class="full"><label>Công thức / tỷ lệ pha</label><textarea name="formula" placeholder="VD: 9nb 35ml + 7glca 25ml, oxi 20 (gõ lượng ml/g để app tự tính hóa chất & giá cốt)">${esc(v.formula || '')}</textarea><div id="fCost" class="small"></div></div>
+    <div class="full"><label>Kết quả sau làm</label><input name="result" value="${esc(v.result || '')}"></div>
+    <div><label>Hẹn chăm sóc lại</label><input type="date" name="next_visit_date" value="${v.next_visit_date || ''}"></div>
+    <div><label>Ghi chú</label><input name="note" value="${esc(v.note || '')}"></div>
+    ${!isEdit ? `<div><label>📷 Ảnh trước</label><input type="file" accept="image/*" multiple id="phB"></div><div><label>📷 Ảnh sau</label><input type="file" accept="image/*" multiple id="phA"></div>` : ''}
+    ${S.materials.some((m) => m.kind === 'service') ? `<div class="full"><label>🧪 Hóa chất đã dùng (ghi để tính giá cốt, trừ kho)</label><div id="used"></div>
+      <div class="row"><button type="button" class="btn sm" id="addUsed">+ Thêm hóa chất</button><button type="button" class="btn sm" id="recipeFill">↻ Lấy theo định mức dịch vụ</button><button type="button" class="btn sm" id="formulaFill">🧪 Tính từ công thức</button></div></div>` : ''}
+      </div></details>
+    <details class="full tipbox" ${v.tip || v.tip_private ? 'open' : ''}><summary>💝 Tip <span class="small muted">(khách cho thêm · trả dư tự vào tip chung)</span></summary>
+      <div class="form-grid" style="margin:6px 0 0"><div><label>Tip chung (chia cả nhóm)</label><input type="number" name="tip" min="0" step="1000" value="${v.tip || ''}"></div>
+      <div><label>Tip riêng 1 người</label><div class="row" style="gap:6px;flex-wrap:nowrap"><input type="number" name="tip_private" min="0" step="1000" value="${v.tip_private || ''}" style="flex:1;min-width:0"><select name="tip_private_to" style="flex:1;min-width:0">${staffOptions(v.tip_private_to || null, '— Thợ chính —')}</select></div></div></div></details>
     <div class="full pay-box"><label>Khách trả bằng</label><div class="row pay-quick">${methods.map((m) => `<button type="button" class="btn ${v.payment_method === m ? 'primary' : ''}" data-pm="${esc(m)}">${payIcon(m)} ${esc(m)}</button>`).join('')}
       <button type="button" class="btn sm ghost" id="pay2Tg">${v.pay2_method ? '− Bỏ trả 2 cách' : '+ Trả 2 cách'}</button></div>
       <select name="payment_method" style="display:none"><option value="">—</option>${methods.map((m) => `<option ${v.payment_method === m ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select>
@@ -1672,16 +1686,6 @@ async function visitForm(v = {}, after) {
       <div id="qrBox"></div>
       <div class="pay-give"><label for="paidAct">Khách đưa</label><input type="number" id="paidAct" min="0" step="1000" placeholder="trống = trả đủ"><span class="small" id="paidHint"></span></div>
       <div id="shortBox"></div><input type="hidden" name="debt" value="${v.debt || ''}"></div>
-    <details class="full tipbox" ${v.tip || v.tip_private ? 'open' : ''}><summary>💝 Tip <span class="small muted">(khách cho thêm · trả dư tự vào tip chung)</span></summary>
-      <div class="form-grid" style="margin:6px 0 0"><div><label>Tip chung (chia cả nhóm)</label><input type="number" name="tip" min="0" step="1000" value="${v.tip || ''}"></div>
-      <div><label>Tip riêng 1 người</label><div class="row" style="gap:6px;flex-wrap:nowrap"><input type="number" name="tip_private" min="0" step="1000" value="${v.tip_private || ''}" style="flex:1;min-width:0"><select name="tip_private_to" style="flex:1;min-width:0">${staffOptions(v.tip_private_to || null, '— Thợ chính —')}</select></div></div></div></details>
-    <div class="full"><label>Tình trạng tóc trước khi làm</label>${hairChips()}<textarea name="hair_before">${esc(v.hair_before || '')}</textarea></div>
-    <div class="full"><label>Mong muốn của khách</label><input name="wish" value="${esc(v.wish || '')}"></div>
-    <div class="full"><label>Công thức / tỷ lệ pha</label><div id="fHint"></div><textarea name="formula" placeholder="VD: 9nb 35ml + 7glca 25ml, oxi 20 (gõ lượng ml/g để app tự tính hóa chất & giá cốt)">${esc(v.formula || '')}</textarea><div id="fCost" class="small"></div></div>
-    <div class="full"><label>Kết quả sau làm</label><input name="result" value="${esc(v.result || '')}"></div>
-    <div><label>Hẹn chăm sóc lại</label><input type="date" name="next_visit_date" value="${v.next_visit_date || ''}"></div>
-    <div><label>Ghi chú</label><input name="note" value="${esc(v.note || '')}"></div>
-    ${!isEdit ? `<div><label>📷 Ảnh trước</label><input type="file" accept="image/*" multiple id="phB"></div><div><label>📷 Ảnh sau</label><input type="file" accept="image/*" multiple id="phA"></div>` : ''}
     </div><div class="err"></div><div class="modal-foot">${isEdit && isOwner() ? '<button type="button" class="btn danger" id="delV">Xóa lượt</button><span class="spacer"></span>' : ''}
     <button type="button" class="btn" onclick="closeModal()">Hủy</button><button class="btn primary" id="vfSave">Lưu lượt làm</button></div></form>`, true);
   const f = $('#vf');
@@ -1906,6 +1910,8 @@ async function visitForm(v = {}, after) {
       ${warrantyLines(x.warranties).map((l) => `<div>${esc(l)}</div>`).join('')}<div class="muted">Nếu làm lại do lỗi kỹ thuật: ghi giảm giá với lý do "Bảo hành lượt ${esc(x.code)}"${isOwner() ? ', rồi bấm 🛠 Làm lại BH ở trang Nhắc nhở (thợ chịu giá cốt, trừ lương)' : ''}.</div></div>`).join('');
     const fam = (b.family || []).length ? `<div><span class="muted">👨‍👩‍👧 Người nhà:</span> ${b.family.map((m) => `<a href="#customer?id=${m.id}" target="_blank">${esc(m.name)}</a>${m.relation ? ' (' + esc(m.relation) + ')' : ''}${m.has_formula ? ' 🧪' : ''}`).join(', ')}</div>` : '';
     const lh = b.last_hair ? `<div><span class="muted">Tóc lần trước (${dmy(b.last_hair.date)}):</span> ${esc([b.last_hair.hair_before, b.last_hair.result && 'KQ: ' + b.last_hair.result].filter(Boolean).join(' · '))}</div>` : '';
+    const hs = $('#hairSum');
+    if (hs) hs.innerHTML = [wb && '<b class="warn-t">🛡 đang bảo hành</b>', b.hair_notes && '<b class="warn-t">⚠ có lưu ý tóc</b>', b.formula && '🧪 có công thức'].filter(Boolean).join(' · ') || '(bấm để mở)';
     $('#fHint').innerHTML = wb + (b.formula || b.hair_notes || fam || lh ? `<div class="totals small" style="margin-bottom:6px">${b.staff_name ? `<div>Thợ phụ trách: <b>${esc(b.staff_name)}</b></div>` : ''}
       ${b.hair_notes ? `<div><span class="muted">Lưu ý tóc:</span> ${esc(b.hair_notes)}</div>` : ''}${lh}${fam}
       ${b.formula ? `<div><span class="muted">Công thức khách (${dmy(b.formula_at)}${b.formula_by_name ? ', ' + esc(b.formula_by_name) : ''}):</span><div class="pre">${esc(b.formula)}</div>
