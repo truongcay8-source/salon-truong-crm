@@ -1313,6 +1313,7 @@ test('Nhập bảng lương từ Excel: tổng thu nhập = file, ứng = tip đ
   assert.equal(a.advance, 2436833); assert.equal(a.allowance, 4000000); assert.equal(a.kpi, 0);
   await assert.rejects(() => P.importPayroll(buf, m, owner, {}), /đã chốt/);
   db.prepare('DELETE FROM payroll_locks WHERE month=?').run(m);
+});
 
 test('Khách nghi trùng: tên sai 1 chữ hiện cặp, gộp xong lần đồng bộ sau nhận đúng khách; Khác người không hỏi lại', () => {
   const C = require('../server/custdup');
