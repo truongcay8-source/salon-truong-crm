@@ -910,10 +910,41 @@ async function showReceipt(id) {
     `Tổng dịch vụ: ${money(v.total)}`, v.card_paid ? `Trừ thẻ: −${money(v.card_paid)}` : '', `Thanh toán: ${money(paid)}${v.payment_method && paid ? ' (' + v.payment_method + ')' : ''}`, v.debt && !v.debt_paid_at ? `Còn nợ: ${money(v.debt)}` : '',
     r.card_balance != null ? `Số dư thẻ còn lại: ${money(r.card_balance)}` : '',
     ...(v.warranties && v.warranties.length ? ['', 'BẢO HÀNH:', ...warrantyLines(v.warranties), WARRANTY_EXCLUDE] : []), '', s.footer || ''].filter((x, i, arr) => x !== '' || (arr[i - 1] !== '' && i > 0)).join('\n');
-  openModal('Hóa đơn ' + v.code, html + `<div class="modal-foot"><button class="btn" id="rcPrint">🖨 In</button><button class="btn primary" id="rcCopy">📋 Copy gửi Zalo</button>
+  // Lãnh đạo sửa / xóa lần trả nợ đã ghi (không in ra hóa đơn)
+  const dh = isOwner() ? (v.debt_history || []) : [];
+  const dhBox = dh.length ? `<div class="card" style="margin:10px 0 0;padding:8px 10px"><b class="small">✏ Các lần trả nợ (chỉ Lãnh đạo sửa)</b>
+    ${dh.map((p) => `<div class="stat-line"><span class="small">${dmy(p.date)} · ${p.kind === 'waive' ? 'Không phải trả' : esc(p.method || '')} · <b>${money(p.amount)}</b>${p.by_name ? ` <span class="muted">(${esc(p.by_name)} ghi)</span>` : ''}</span>
+      <span class="nowrap"><button class="btn sm" data-dpe="${p.id}">✏ Sửa</button> <button class="btn sm danger" data-dpd="${p.id}">🗑</button></span></div>`).join('')}</div>` : '';
+  openModal('Hóa đơn ' + v.code, html + dhBox + `<div class="modal-foot"><button class="btn" id="rcPrint">🖨 In</button><button class="btn primary" id="rcCopy">📋 Copy gửi Zalo</button>
     ${v.customer_phone ? `<a class="btn" href="https://zalo.me/${esc(v.customer_phone)}" target="_blank" rel="noopener">Mở Zalo khách</a>` : ''}</div>`);
   $('#rcPrint').onclick = () => window.print();
   $('#rcCopy').onclick = () => copyText(text);
+  $$('[data-dpe]').forEach((b) => (b.onclick = () => debtPayEdit(dh.find((x) => x.id === Number(b.dataset.dpe)), v, () => showReceipt(id))));
+  $$('[data-dpd]').forEach((b) => (b.onclick = async () => {
+    const p = dh.find((x) => x.id === Number(b.dataset.dpd));
+    if (!confirm(p.kind === 'waive' ? `Xóa lần "không phải trả" ${money(p.amount)}? Khách sẽ NỢ LẠI số này, hóa đơn tăng lại.` : `Xóa lần trả nợ ${money(p.amount)} ngày ${dmy(p.date)}? Khách sẽ còn nợ lại số này.`)) return;
+    try { await api('/debt-payments/' + p.id, { method: 'DELETE' }); toast('Đã xóa lần trả nợ'); showReceipt(id); } catch (er) { toast(er.message); }
+  }));
+}
+function debtPayEdit(p, v, back) {
+  const ms = S.settings.payment_methods.slice(0, 3);
+  const w = p.kind === 'waive';
+  openModal('Sửa lần trả nợ · ' + v.code, `<form id="dpf">
+    <label>Ngày khách trả<input type="date" name="date" value="${p.date}" min="${v.date}" max="${S.today}" required></label>
+    ${w ? `<div class="small muted">Không phải trả ${money(p.amount)} – chỉ sửa được ngày. Muốn đổi số tiền: xóa rồi ghi lại.</div>` : `
+    <label>Số tiền<input type="number" name="amount" value="${p.amount}" min="1" step="1" inputmode="numeric" required></label>
+    <label>Hình thức<select name="method">${ms.map((m) => `<option${m === p.method ? ' selected' : ''}>${esc(m)}</option>`).join('')}${p.method && !ms.includes(p.method) ? `<option selected>${esc(p.method)}</option>` : ''}</select></label>`}
+    <div class="small muted">Tiền tính vào doanh thu / dòng tiền của ngày khách trả.</div>
+    <div class="err"></div><div class="modal-foot"><button type="button" class="btn" id="dpBack">‹ Quay lại</button><button class="btn primary">Lưu</button></div></form>`);
+  $('#dpBack').onclick = back;
+  $('#dpf').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    try {
+      await api('/debt-payments/' + p.id, { method: 'PUT', body: { date: f.date.value, ...(w ? {} : { amount: Number(f.amount.value), method: f.method.value }) } });
+      toast('Đã sửa lần trả nợ'); back();
+    } catch (er) { $('.err', f).textContent = er.message; }
+  };
 }
 
 // ---------- Lịch hẹn ----------
@@ -1373,6 +1404,63 @@ function EXPENSE_REST(main, r, reload) {
 };
 
 // ---------- Khách hàng ----------
+// Khách nghi trùng (sổ ghi sai tên → nhảy thêm khách): Lãnh đạo xem từng cặp, bấm Gộp hoặc Khác người
+async function dupCustomers(onDone) {
+  const list = await api('/customers/dup-suspects');
+  const card = (c) => `<div><b>${esc(c.name)}</b> <span class="small muted">${esc(c.code)}</span>${c.phone ? `<div class="small">📞 ${esc(c.phone)}</div>` : ''}
+    <div class="small muted">${c.visits} lượt${c.last_visit ? ' · gần nhất ' + dmy(c.last_visit) : ''}</div></div>`;
+  openModal(`🔗 Khách nghi trùng · ${list.length} cặp`, `<div class="small muted" style="margin-bottom:8px">Sổ ghi sai tên 1–2 chữ thì app tạo thêm khách. Xem từng cặp:
+    bấm <b>Giữ tên này</b> ở hồ sơ đúng → hồ sơ kia gộp vào (lượt làm, lịch, thẻ, nợ dồn sang). Tên viết sai được app nhớ, lần đồng bộ sau tự nhận đúng khách.
+    Khác người thì bấm <b>Khác người</b> để không hỏi lại.</div>
+    ${list.length ? list.map((x, i) => `<div class="totals" style="margin-bottom:8px" data-dup="${i}"><div class="small muted" style="margin-bottom:4px">${esc(x.why)}</div>
+      <div class="form-grid" style="margin:0">${card(x.a)}${card(x.b)}</div>
+      <div class="row" style="gap:6px;margin-top:6px;flex-wrap:wrap"><button class="btn sm primary" data-keep="${i}" data-k="a">✓ Giữ “${esc(x.a.name)}”</button>
+        <button class="btn sm primary" data-keep="${i}" data-k="b">✓ Giữ “${esc(x.b.name)}”</button><span class="spacer"></span><button class="btn sm" data-nd="${i}">Khác người</button></div></div>`).join('')
+    : '<div class="muted">Không thấy cặp nào nghi trùng 👍</div>'}`, true);
+  const done = (i, html) => { const box = $(`[data-dup="${i}"]`); box.style.opacity = 0.55; box.querySelector('.row').innerHTML = html; if (onDone) onDone(); };
+  $$('[data-keep]').forEach((b) => (b.onclick = () => guard(b, async () => {
+    const x = list[b.dataset.keep], keep = x[b.dataset.k], drop = b.dataset.k === 'a' ? x.b : x.a;
+    if (!confirm(`Gộp “${drop.name}” (${drop.visits} lượt) vào “${keep.name}”? Không tách lại được.`)) return;
+    await api('/customers/merge', { method: 'POST', body: { from: drop.id, to: keep.id } });
+    done(b.dataset.keep, `<span class="badge ok">✓ Đã gộp vào ${esc(keep.name)}</span>`); toast('Đã gộp khách');
+  })));
+  $$('[data-nd]').forEach((b) => (b.onclick = () => guard(b, async () => {
+    const x = list[b.dataset.nd];
+    await api('/customers/not-dup', { method: 'POST', body: { a: x.a.id, b: x.b.id } });
+    done(b.dataset.nd, '<span class="badge">Khác người – không hỏi lại</span>');
+  })));
+}
+// Lãnh đạo gộp tay: cùng 1 khách mà sổ ghi 2 tên khác hẳn (vd "A Quân lợn +tt" / "a quân lợn ca bill lần trc")
+function mergeCustomerPick(c) {
+  openModal('🔗 Gộp khách với ' + c.name, `<div class="small muted" style="margin-bottom:8px">Tìm hồ sơ kia của cùng khách này. Gộp xong lượt làm, lịch, thẻ, nợ dồn về 1 hồ sơ (nợ cộng chung ở Thu ngân). Không tách lại được.</div>
+    <input id="mgQ" placeholder="Gõ tên hoặc SĐT…" autocomplete="off"><div id="mgL" style="margin-top:8px"></div>`);
+  const q = $('#mgQ'); q.value = (c.name || '').split(/[+(]/)[0].trim();
+  let t;
+  const find = async () => {
+    const r = await api('/customers?limit=30&q=' + encodeURIComponent(q.value.trim()));
+    const rows = r.rows.filter((x) => x.id !== c.id);
+    $('#mgL').innerHTML = rows.length ? rows.map((x) => `<div class="list-item"><span><b>${esc(x.name)}</b> <span class="small muted">${esc(x.code)}${x.phone ? ' · ' + esc(x.phone) : ''} · ${x.visits} lượt${x.last_visit ? ' · ' + dmy(x.last_visit) : ''}</span></span><span class="spacer"></span><button class="btn sm primary" data-mg="${x.id}">Gộp</button></div>`).join('')
+      : '<div class="small muted">Không thấy khách nào</div>';
+    $$('[data-mg]').forEach((b) => (b.onclick = () => {
+      const o = rows.find((x) => x.id === Number(b.dataset.mg));
+      if (c.phone && o.phone && c.phone !== o.phone) return toast('2 khách khác SĐT – không gộp được');
+      // Mặc định giữ hồ sơ có SĐT, sau đó hồ sơ nhiều lượt hơn
+      const cv = c.stats ? c.stats.visits : 0;
+      const keepOther = (!c.phone && o.phone) || (!!c.phone === !!o.phone && o.visits > cv);
+      openModal('Giữ tên nào?', `<div class="small muted" style="margin-bottom:8px">Hồ sơ còn lại gộp vào hồ sơ được giữ. Tên kia app nhớ làm tên gọi khác, lần đồng bộ sổ sau tự nhận đúng khách.</div>
+        <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn ${keepOther ? '' : 'primary'}" id="kA">✓ Giữ “${esc(c.name)}”${c.phone ? ' · ' + esc(c.phone) : ''}</button>
+        <button class="btn ${keepOther ? 'primary' : ''}" id="kB">✓ Giữ “${esc(o.name)}”${o.phone ? ' · ' + esc(o.phone) : ''}</button></div>`);
+      const run = (keep, drop) => guard($(keep === c.id ? '#kA' : '#kB'), async () => {
+        const r2 = await api('/customers/merge', { method: 'POST', body: { from: drop, to: keep } });
+        closeModal(); toast('Đã gộp vào ' + r2.kept.name); go('customer', { id: keep });
+      });
+      $('#kA').onclick = () => run(c.id, o.id);
+      $('#kB').onclick = () => run(o.id, c.id);
+    }));
+  };
+  q.oninput = () => { clearTimeout(t); t = setTimeout(find, 250); };
+  find().catch((e) => toast(e.message));
+}
 VIEWS.customers = async (main) => {
   const q = S.params.q || '';
   const sf = S.params.staff || '';
@@ -1384,7 +1472,7 @@ VIEWS.customers = async (main) => {
       <td class="small formula-cell" title="${esc(c.formula || '')}">${c.formula ? esc(c.formula.length > 40 ? c.formula.slice(0, 40) + '…' : c.formula) : ''}</td>${isOwner() ? `<td class="num">${money(c.spend)}</td>` : ''}</tr>`).join('')
     : `<tr><td colspan="8" class="muted">Không thấy khách nào. Thử gõ ít chữ hơn, không cần dấu (vd: “huyen”) hoặc 4 số cuối SĐT.</td></tr>`;
   const moreHtml = () => r.total > r.rows.length ? `Đang hiện ${r.rows.length}/${r.total} — gõ tìm kiếm để lọc.` : '';
-  main.innerHTML = header('Khách hàng', `<span id="cTotal">${r.total}</span> khách`, `${isMgr() ? '<button class="btn" id="famSug">👨‍👩‍👧 Gợi ý người nhà</button>' : ''}${canMove ? '<button class="btn" id="moveC">🔄 Bàn giao khách</button>' : ''}<button class="btn primary" id="newC">+ Khách mới</button>`) +
+  main.innerHTML = header('Khách hàng', `<span id="cTotal">${r.total}</span> khách`, `${isOwner() ? '<button class="btn" id="dupSug">🔗 Khách nghi trùng</button>' : ''}${isMgr() ? '<button class="btn" id="famSug">👨‍👩‍👧 Gợi ý người nhà</button>' : ''}${canMove ? '<button class="btn" id="moveC">🔄 Bàn giao khách</button>' : ''}<button class="btn primary" id="newC">+ Khách mới</button>`) +
     `<div class="card"><div class="row"><input id="q" placeholder="🔍 Tìm tên (không cần dấu), SĐT, mã khách, công thức…" value="${esc(q)}" type="search" autocomplete="off" autocorrect="off" style="flex:1;min-width:220px">
       <select id="sf" style="width:auto"><option value="">Tất cả thợ</option><option value="mine" ${sf === 'mine' ? 'selected' : ''}>⭐ Khách của tôi</option>${activeStaff().map((u) => `<option value="${u.id}" ${String(u.id) === sf ? 'selected' : ''}>Khách của ${esc(u.full_name)}</option>`).join('')}<option value="none" ${sf === 'none' ? 'selected' : ''}>Chưa giao thợ</option></select></div></div>
     <div class="card"><div class="table-wrap cardify"><table><thead><tr><th>Mã</th><th>Tên khách</th><th>SĐT</th><th class="num">Lượt</th><th>Lần gần nhất</th><th>Thợ phụ trách</th><th>Công thức</th>${isOwner() ? '<th class="num">Tổng chi</th>' : ''}</tr></thead>
@@ -1414,6 +1502,7 @@ VIEWS.customers = async (main) => {
   bindRows();
   $('#newC').onclick = () => customerForm({}, (id) => go('customer', { id }));
   if ($('#famSug')) $('#famSug').onclick = () => familySuggest(() => VIEWS.customers(main));
+  if ($('#dupSug')) $('#dupSug').onclick = () => dupCustomers();
   if (canMove) $('#moveC').onclick = () => {
     const fromName = sf === 'none' ? 'chưa giao thợ' : 'của ' + staffName(Number(sf));
     const list = r.rows;
@@ -1486,7 +1575,7 @@ VIEWS.customer = async (main) => {
   const tab = S.params.tab || 'visits';
   const activeCards = c.cards.filter((x) => x.status === 'active');
   main.innerHTML = header(c.name, `${esc(c.code)} · ${telLinks(c.phone)}${c.relation ? ' · ' + esc(c.relation) : ''}`,
-    `<button class="btn" id="eC">Sửa</button><button class="btn" id="aC">Đặt lịch</button><button class="btn" id="sC">Bán thẻ</button><button class="btn primary" id="vC">🧾 Thu ngân</button>`) +
+    `<button class="btn" id="eC">Sửa</button><button class="btn" id="aC">Đặt lịch</button><button class="btn" id="sC">Bán thẻ</button><button class="btn primary" id="vC">🧾 Thu ngân</button>${isOwner() ? '<button class="btn" id="mgC" title="Cùng 1 người nhưng có 2 hồ sơ">🔗 Gộp khách</button>' : ''}`) +
     `<div class="grid two"><div class="card">
       <div class="stat-line"><span class="muted">Thợ phụ trách</span><b>${c.staff_name ? esc(c.staff_name) : '<span class="badge warn">chưa giao</span>'}</b></div>
       <div class="stat-line"><span class="muted">Số lượt</span><b>${c.stats.visits}</b></div>
@@ -1511,6 +1600,7 @@ VIEWS.customer = async (main) => {
   const reload = () => VIEWS.customer(main);
   $$('[data-tab]').forEach((b) => (b.onclick = () => { history.replaceState({}, '', `#customer?id=${id}&tab=${b.dataset.tab}`); S.params.tab = b.dataset.tab; reload(); }));
   $('#eC').onclick = () => customerForm(c, reload);
+  if ($('#mgC')) $('#mgC').onclick = () => mergeCustomerPick(c);
   $('#fEdit').onclick = () => {
     openModal('Công thức · ' + c.name, `<form id="ff"><textarea name="formula" rows="6" placeholder="Màu, tỷ lệ pha, oxy, thời gian ủ, lưu ý…">${esc(c.formula || '')}</textarea>
       <div class="small muted">Lần sau ghi lượt làm, phiếu thu hiện sẵn công thức này để thợ dùng lại.</div><div class="err"></div><div class="modal-foot"><button class="btn primary">Lưu công thức</button></div></form>`);
@@ -1711,7 +1801,7 @@ async function visitForm(v = {}, after) {
     const pa = $('#paidAct'), sb = $('#shortBox'); if (!pa || !sb) return;
     const debt = debtNow();
     sb.innerHTML = debt ? `<div class="debt-note">📝 ${v.debt_paid_at ? `Khách đã trả nợ ${money(debt)} ngày ${dmy(v.debt_paid_at)}` : `Ghi nợ <b>${money(debt)}</b> – khách trả sau, thu ở trang Thu ngân`}
-      ${v.debt_paid_at ? '' : '<button type="button" class="btn sm" id="debtX">Bỏ nợ</button>'}</div>` : '';
+      ${v.debt_paid_at ? '' : '<button type="button" class="btn sm" id="debtX">Bỏ nợ</button>'}${isOwner() && (v.debt_history || []).length ? ` <button type="button" class="btn sm" onclick="closeModal();showReceipt(${v.id})">✏ Sửa lần trả nợ</button>` : ''}</div>` : '';
     if (pa.value === '') { $('#paidHint').textContent = ''; }
     else {
       const extra = Number(pa.value) - (due - debt);
@@ -3153,7 +3243,7 @@ VIEWS.payroll = async (main) => {
   const shift = (n) => { const [y, m] = month.split('-').map(Number); const d = new Date(Date.UTC(y, m - 1 + n, 1)); return d.toISOString().slice(0, 7); };
   const T = r.totals;
   main.innerHTML = header('💰 Bảng lương', 'Chỉ tài khoản Lãnh đạo thấy trang này. Hoa hồng, phụ thu, thẻ, tip lấy thẳng từ hóa đơn.',
-    `<button class="btn" id="pxl">📥 Xuất Excel</button>${r.locked ? '<button class="btn" id="unlock">🔓 Mở chốt</button>' : '<button class="btn primary" id="lock">🔒 Chốt lương tháng</button>'}`) +
+    `<button class="btn" id="pxl">📥 Xuất Excel</button>${r.locked ? '' : '<button class="btn" id="pimp">📤 Nhập từ Excel</button>'}${r.locked ? '<button class="btn" id="unlock">🔓 Mở chốt</button>' : '<button class="btn primary" id="lock">🔒 Chốt lương tháng</button>'}`) +
     `<div class="card"><div class="row"><button class="btn sm" id="pm">‹</button><input type="month" id="mo" value="${month}" style="width:auto"><button class="btn sm" id="nm">›</button>
       ${r.locked ? `<span class="badge ok">Đã chốt ${esc(r.locked.at)}${r.locked.by ? ' · ' + esc(r.locked.by) : ''}</span><span class="small muted">Số liệu giữ nguyên như lúc chốt, sửa hóa đơn không làm đổi.</span>` : '<span class="small muted">Chưa chốt: số tự cập nhật theo hóa đơn. Cuối tháng kiểm tra xong thì bấm Chốt.</span>'}</div></div>
     <div class="grid kpis"><div class="kpi"><div class="l">Tổng thực nhận</div><div class="v">${money(T.net)}</div><div class="s">${r.rows.length} người</div></div>
@@ -3168,6 +3258,31 @@ VIEWS.payroll = async (main) => {
       <div class="small muted" style="margin-top:8px">Hoa hồng = HH dịch vụ tự làm + HH phụ + HH bán thẻ + phần phụ thu. Thưởng DS tính trên <b>DS tính thưởng</b> (không tính thẻ tri ân, khách ưu đãi đặc biệt). Ngày công lấy theo trang Chấm công; chưa chấm thì lấy công chuẩn trừ ngày off đã duyệt; bạn sửa tay được ở phiếu.</div></div>`;
   const go2 = (m) => go('payroll', { month: m });
   $('#pm').onclick = () => go2(shift(-1)); $('#nm').onclick = () => go2(shift(1)); $('#mo').onchange = (e) => e.target.value && go2(e.target.value);
+  if ($('#pimp')) $('#pimp').onclick = () => {
+    openModal('📤 Nhập bảng lương từ Excel · tháng ' + month, `<form id="pif"><div class="small muted">File có tab <b>"Nhập Bảng lương"</b>: cột A là khoản, mỗi nhân viên 1 cột (Lương cứng, Công chuẩn, Công, Phụ cấp, Cộng khác, Hoa hồng, Tip, TỔNG THU NHẬP, Đã trả tip, CÒN PHẢI TRẢ).
+      App đặt lương cứng/phụ cấp/công như file, tắt KPI/bù sàn/bậc thưởng, rồi tự ghi <b>Cộng/Trừ khác</b> để tổng thu nhập đúng bằng file; tip đã trả ghi vào <b>Ứng lương</b>.</div>
+      <input type="file" name="file" accept=".xlsx" required style="margin-top:8px">
+      <label class="row" style="gap:6px;margin-top:8px"><input type="checkbox" name="lock" checked style="width:auto"> Chốt lương tháng luôn sau khi nhập</label>
+      <div id="piR" style="margin-top:8px"></div><div class="err"></div>
+      <div class="modal-foot"><button type="button" class="btn" onclick="closeModal()">Hủy</button><button type="button" class="btn" id="piC">Kiểm tra</button><button type="button" class="btn primary" id="piA" disabled>Nhập</button></div></form>`, true);
+    const f = $('#pif');
+    const send = async (apply) => {
+      if (!f.file.files[0]) throw new Error('Chọn file Excel');
+      const fd = new FormData(); fd.append('file', f.file.files[0]); fd.append('month', month); fd.append('dry_run', apply ? '0' : '1'); fd.append('lock', f.lock.checked ? '1' : '0');
+      return api('/payroll/import', { method: 'POST', body: fd });
+    };
+    const show = (x) => {
+      $('#piR').innerHTML = `<div class="small muted">Tab: ${esc(x.sheet)}</div><div class="table-wrap"><table><thead><tr><th>Nhân viên</th><th class="num">HH app</th><th class="num">HH file</th><th class="num">Tip app</th><th class="num">Tip file</th><th class="num">Cộng / trừ khác</th><th class="num">Ứng (tip đã trả)</th><th class="num">Tổng thu nhập</th><th class="num">Thực nhận</th></tr></thead><tbody>
+        ${x.rows.map((y) => y.error ? `<tr><td>${esc(y.name)}</td><td colspan="8" class="bad-t">${esc(y.error)}</td></tr>` : `<tr><td><b>${esc(y.user_name)}</b></td><td class="num">${money(y.app_commission)}</td><td class="num">${y.excel_commission != null ? money(y.excel_commission) : ''}</td>
+          <td class="num">${money(y.app_tips)}</td><td class="num">${y.excel_tips != null ? money(y.excel_tips) : ''}</td><td class="num">${y.plus ? '+' + money(y.plus) : y.minus ? '−' + money(y.minus) : '0'}</td><td class="num">${money(y.advance)}</td>
+          <td class="num"><b>${money(y.excel_total)}</b></td><td class="num"><b>${money(y.net)}</b>${y.excel_due != null && y.excel_due !== y.net ? `<div class="small bad-t">file ghi ${money(y.excel_due)}</div>` : ''}</td></tr>`).join('')}</tbody></table></div>`;
+    };
+    $('#piC').onclick = () => guard($('#piC'), async () => { const x = await send(false); show(x); $('#piA').disabled = x.rows.some((y) => y.error); });
+    $('#piA').onclick = () => guard($('#piA'), async () => {
+      if (!confirm(f.lock.checked ? `Nhập và CHỐT lương tháng ${month} theo file?` : `Nhập bảng lương tháng ${month} theo file?`)) return;
+      const x = await send(true); closeModal(); toast(x.locked ? 'Đã nhập và chốt lương ' + month : 'Đã nhập bảng lương ' + month); VIEWS.payroll(main);
+    });
+  };
   $('#pxl').onclick = () => guard($('#pxl'), async () => {
     const res = await api('/payroll/export?month=' + month, { raw: true });
     if (!res.ok) throw new Error('Không xuất được file');

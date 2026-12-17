@@ -327,6 +327,10 @@ app.post('/api/customers', (req, res) => {
   audit(req.user.id, 'create_customer', 'customer', id, { code, name: c.name });
   res.json({ id, code });
 });
+// Khách nghi trùng (tên viết sai) → Lãnh đạo bấm Gộp / Khác người
+app.get('/api/customers/dup-suspects', OWNER, (req, res) => res.json(require('./custdup').suspects()));
+app.post('/api/customers/merge', OWNER, (req, res) => res.json(require('./custdup').merge(int(req.body.from), int(req.body.to), req.user)));
+app.post('/api/customers/not-dup', OWNER, (req, res) => res.json(require('./custdup').notDup(int(req.body.a), int(req.body.b), req.user)));
 app.get('/api/customers/:id', (req, res) => {
   const id = int(req.params.id);
   const c = db.prepare(`SELECT c.*, s.full_name staff_name, f.full_name formula_by_name FROM customers c LEFT JOIN users s ON s.id=c.staff_id
@@ -1095,6 +1099,11 @@ stockMod.mount(app, { MGR, OWNER });
 
 // ---------- Nhập / xuất Excel ----------
 const xlsxUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 60 * 1024 * 1024 } }); // sổ chi phí có ảnh hóa đơn ~20MB+
+// Bảng lương: nhập từ Excel (Kiểm tra → Nhập, có thể chốt luôn)
+app.post('/api/payroll/import', OWNER, xlsxUpload.single('file'), async (req, res) => {
+  if (!req.file) throw bad('Chưa chọn file Excel');
+  res.json(await require('./payroll').importPayroll(req.file.buffer, req.body.month, req.user, { apply: req.body.dry_run === '0', lock: req.body.lock === '1' }));
+});
 app.post('/api/import', MGR, xlsxUpload.single('file'), async (req, res) => {
   if (!req.file) throw bad('Chưa chọn file Excel');
   const opts = { dryRun: req.body.dry_run !== '0', includeHistory: req.body.include_history === '1', bookMoney: req.body.book_money !== '0', updatePast: req.body.update_past === '1' && req.user.role === 'owner' };

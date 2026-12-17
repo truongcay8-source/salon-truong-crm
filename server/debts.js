@@ -118,4 +118,69 @@ function settleCustomer(customerId, opts, user) {
   })();
 }
 
-module.exports = { settle, settleCustomer, openDebts, left, paid, history, isPink, LEFT_SQL, HttpError };
+// Lãnh đạo sửa / xóa 1 lần trả nợ đã ghi (vd khách trả ngày 15 mà bấm thu ngày 17) → tính lại trạng thái hết nợ
+function refreshPaid(visitId, user) {
+  const v = db.prepare('SELECT * FROM visits WHERE id=?').get(visitId);
+  const rem = v.debt > 0 ? Math.max(0, v.debt - paid(v.id)) : 0;
+  const any = db.prepare('SELECT COUNT(*) n FROM debt_payments WHERE visit_id=?').get(v.id).n;
+  if (rem <= 0 && any) {
+    const lastPay = db.prepare("SELECT method FROM debt_payments WHERE visit_id=? AND kind='pay' ORDER BY date DESC, id DESC LIMIT 1").get(v.id);
+    const lastDate = db.prepare('SELECT MAX(date) d FROM debt_payments WHERE visit_id=?').get(v.id).d;
+    db.prepare('UPDATE visits SET debt_paid_at=?, debt_paid_method=?, debt_paid_by=COALESCE(debt_paid_by,?) WHERE id=?').run(lastDate, lastPay ? lastPay.method : null, user.id, v.id);
+  } else if (rem > 0) {
+    db.prepare('UPDATE visits SET debt_paid_at=NULL, debt_paid_method=NULL, debt_paid_by=NULL WHERE id=?').run(v.id);
+  }
+  return rem;
+}
+function getPay(id) {
+  const p = db.prepare('SELECT * FROM debt_payments WHERE id=?').get(id);
+  if (!p) throw new HttpError(404, 'Không tìm thấy lần trả nợ');
+  return p;
+}
+function editPayment(id, opts, user) {
+  if (user.role !== 'owner') throw new HttpError(403, 'Chỉ Lãnh đạo sửa lần trả nợ');
+  return db.transaction(() => {
+    const p = getPay(id);
+    const v = db.prepare('SELECT * FROM visits WHERE id=?').get(p.visit_id);
+    const L = require('./logic');
+    const date = opts.date ? String(opts.date) : p.date;
+    if (!L.isDate(date) || date > L.today()) throw bad('Ngày trả không hợp lệ');
+    if (date < v.date) throw bad('Ngày trả phải từ ngày làm ' + v.date + ' trở đi');
+    if (p.kind === 'waive') {
+      if (opts.amount != null && Math.round(Number(opts.amount)) !== p.amount) throw bad('Muốn đổi số tiền bỏ nợ: xóa lần này rồi ghi lại');
+      db.prepare('UPDATE debt_payments SET date=? WHERE id=?').run(date, id);
+    } else {
+      const amt = opts.amount == null || opts.amount === '' ? p.amount : Math.round(Number(opts.amount));
+      const others = db.prepare("SELECT COALESCE(SUM(amount),0) s FROM debt_payments WHERE visit_id=? AND kind='pay' AND id<>?").get(v.id, id).s;
+      if (!(amt > 0)) throw bad('Số tiền phải lớn hơn 0 (muốn bỏ thì bấm Xóa)');
+      if (amt > v.debt - others) throw bad('Tối đa ' + (v.debt - others).toLocaleString('vi-VN') + 'đ (số nợ của hóa đơn)');
+      const method = opts.method ? String(opts.method).trim() : p.method;
+      if (!getSettings().payment_methods.split(',').map((s) => s.trim()).includes(method)) throw bad('Chọn hình thức khách trả (TM / CK / Thẻ)');
+      db.prepare('UPDATE debt_payments SET date=?, amount=?, method=? WHERE id=?').run(date, amt, method, id);
+    }
+    const rem = refreshPaid(v.id, user);
+    audit(user.id, 'debt_pay_edit', 'visit', v.id, { pay_id: id, before: { date: p.date, amount: p.amount, method: p.method }, date, amount: opts.amount, method: opts.method, left: rem });
+    return { ok: true, left: rem };
+  })();
+}
+function deletePayment(id, user) {
+  if (user.role !== 'owner') throw new HttpError(403, 'Chỉ Lãnh đạo xóa lần trả nợ');
+  return db.transaction(() => {
+    const p = getPay(id);
+    const v = db.prepare('SELECT * FROM visits WHERE id=?').get(p.visit_id);
+    if (p.kind === 'waive') {
+      // Hoàn lại phần "không phải trả": khách lại nợ số này
+      const tag = 'Bỏ nợ ' + p.amount.toLocaleString('vi-VN') + 'đ';
+      const reason = (v.discount_reason || '').split('; ').filter((x) => !x.startsWith(tag)).join('; ') || null;
+      db.prepare('UPDATE visits SET discount=MAX(0,discount-?), total=total+?, debt=debt+?, discount_reason=?, updated_at=? WHERE id=?')
+        .run(p.amount, p.amount, p.amount, reason, new Date().toISOString(), v.id);
+    }
+    db.prepare('DELETE FROM debt_payments WHERE id=?').run(id);
+    if (p.kind === 'waive') recalcVisit(db.prepare('SELECT * FROM visits WHERE id=?').get(v.id));
+    const rem = refreshPaid(v.id, user);
+    audit(user.id, 'debt_pay_delete', 'visit', v.id, { pay_id: id, date: p.date, amount: p.amount, method: p.method, kind: p.kind, left: rem });
+    return { ok: true, left: rem };
+  })();
+}
+
+module.exports = { editPayment, deletePayment, settle, settleCustomer, openDebts, left, paid, history, isPink, LEFT_SQL, HttpError };

@@ -209,4 +209,89 @@ function mount(app, { OWNER }) {
   });
 }
 
-module.exports = { mount, compute, payroll, parseTiers, progressive };
+// Nhập bảng lương từ Excel (Vinh 17/12: "chốt theo Excel") – tab "Nhập Bảng lương": cột A = khoản, hàng tiêu đề "Khoản | <tên NV>…".
+// App đặt lương cứng/công/phụ cấp như file, tắt KPI/bù sàn/bậc thưởng, rồi ghi Cộng/Trừ khác để TỔNG THU NHẬP = file, Ứng lương = tip đã trả → thực nhận = "Còn phải trả".
+const fold = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').toLowerCase().replace(/\s+/g, ' ').trim();
+const numOf = (v) => { if (v && typeof v === 'object') v = v.result ?? v.text ?? (v.richText ? v.richText.map((t) => t.text).join('') : null); if (typeof v === 'number') return v; const n = Number(String(v ?? '').replace(/[^\d.-]/g, '')); return Number.isFinite(n) && String(v ?? '').trim() !== '' ? n : null; };
+const txtOf = (v) => (v && typeof v === 'object' ? v.result ?? v.text ?? (v.richText ? v.richText.map((t) => t.text).join('') : '') : v ?? '').toString().trim();
+async function readPayrollExcel(buffer) {
+  const ExcelJS = require('exceljs');
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(buffer);
+  for (const ws of wb.worksheets) {
+    let hdr = null;
+    ws.eachRow((row, rn) => { if (!hdr && fold(txtOf(row.getCell(1).value)) === 'khoan') hdr = rn; });
+    if (!hdr) continue;
+    const people = [];
+    const hr = ws.getRow(hdr);
+    for (let c = 2; c <= Math.max(hr.cellCount, 2); c++) { const n = txtOf(hr.getCell(c).value); if (n && !/ghi chu/i.test(fold(n))) people.push({ col: c, name: n }); else if (people.length) break; }
+    const rows = {};
+    for (let r = hdr + 1; r <= ws.rowCount; r++) {
+      const k = fold(txtOf(ws.getRow(r).getCell(1).value));
+      if (!k) continue;
+      rows[k] = people.map((p) => ws.getRow(r).getCell(p.col).value);
+    }
+    const pick = (re, asText) => { const k = Object.keys(rows).find((x) => re.test(x)); return k ? rows[k].map(asText ? txtOf : numOf) : people.map(() => null); };
+    const out = people.map((p, i) => ({ name: p.name }));
+    const set = (key, arr) => arr.forEach((v, i) => { out[i][key] = v; });
+    set('base_salary', pick(/^luong cung/)); set('std_days', pick(/^cong chuan/)); set('days', pick(/^(cong \(|cong$|ngay cong)/));
+    set('allowance', pick(/^phu cap$/)); set('allowance_label', pick(/^ten phu cap/, true)); set('plus_excel', pick(/^cong khac/));
+    set('commission', pick(/^hoa hong/)); set('tips', pick(/^tip/)); set('total', pick(/^tong thu nhap/)); set('tip_paid', pick(/^da tra tip/)); set('due', pick(/^con phai tra/));
+    if (out.some((x) => x.total != null)) return { sheet: ws.name, people: out };
+  }
+  throw bad('Không thấy bảng lương trong file (cần tab có dòng tiêu đề "Khoản | tên nhân viên" và dòng "TỔNG THU NHẬP")');
+}
+function matchUser(name) {
+  const users = db.prepare("SELECT id, full_name FROM users WHERE active=1 AND merged_into IS NULL").all();
+  const core = (x) => fold(x).replace(/^(chi|anh|em|c|a|e|ban|co)\s+/, '');
+  return users.find((u) => fold(u.full_name) === fold(name)) || users.find((u) => core(u.full_name) === core(name)) || null;
+}
+async function importPayroll(buffer, month, user, { apply = false, lock = false } = {}) {
+  if (!isMonth(month)) throw bad('Thiếu tháng');
+  notLocked(month);
+  const x = await readPayrollExcel(buffer);
+  const rows = [];
+  db.exec('SAVEPOINT pr_import');
+  try {
+    for (const p of x.people) {
+      const u = matchUser(p.name);
+      if (!u) { rows.push({ name: p.name, error: 'Không tìm thấy nhân viên tên này trên app' }); continue; }
+      if (p.total == null) { rows.push({ name: p.name, user_id: u.id, error: 'Thiếu TỔNG THU NHẬP' }); continue; }
+      const before = db.prepare('SELECT * FROM payroll_params WHERE user_id=?').get(u.id) || {};
+      db.prepare(`INSERT INTO payroll_params(user_id,base_salary,std_days,allowance,allowance_label,error_penalty,kpi_max,bonus_tiers,floor_amount,floor_until,floor_kpi_min,note)
+        VALUES (?,?,?,?,?,0,0,'[]',0,NULL,0.7,?) ON CONFLICT(user_id) DO UPDATE SET base_salary=excluded.base_salary,std_days=excluded.std_days,allowance=excluded.allowance,
+        allowance_label=COALESCE(excluded.allowance_label,allowance_label),kpi_max=0,bonus_tiers='[]',floor_amount=0`)
+        .run(u.id, Math.round(p.base_salary ?? before.base_salary ?? 0), Math.round(p.std_days || before.std_days || 26), Math.round(p.allowance ?? before.allowance ?? 0), p.allowance_label || null, before.note || null);
+      db.prepare(`INSERT INTO payroll_inputs(month,user_id,days,kpi_pct,errors,advance,plus,minus,note) VALUES (?,?,?,NULL,0,0,0,0,NULL)
+        ON CONFLICT(month,user_id) DO UPDATE SET days=excluded.days,kpi_pct=NULL,errors=0,advance=0,plus=0,minus=0`).run(month, u.id, p.days != null ? p.days : null);
+      rows.push({ name: p.name, user_id: u.id, user_name: u.full_name, x: p });
+    }
+    const c = compute(month);
+    for (const r of rows) {
+      if (r.error) continue;
+      const a = c.rows.find((y) => y.user_id === r.user_id) || { net: 0, commission: 0, tip_shared: 0, tip_private: 0 };
+      const p = r.x;
+      const adj = Math.round(p.total) - a.net; // net lúc này = tổng thu nhập theo app (chưa cộng/trừ/ứng)
+      const advance = Math.round(p.tip_paid || 0);
+      const parts = [];
+      if (p.plus_excel) parts.push('cộng khác ' + Math.round(p.plus_excel).toLocaleString('vi-VN'));
+      const dc = p.commission != null ? Math.round(p.commission) - a.commission : null;
+      if (dc) parts.push('chỉnh HH ' + (dc > 0 ? '+' : '') + dc.toLocaleString('vi-VN'));
+      const dt = p.tips != null ? Math.round(p.tips) - (a.tip_shared + a.tip_private) : null;
+      if (dt) parts.push('chỉnh tip ' + (dt > 0 ? '+' : '') + dt.toLocaleString('vi-VN'));
+      const note = 'Theo Excel ' + month + (parts.length ? ': ' + parts.join('; ') : '') + (advance ? ' · ứng = tip đã trả' : '');
+      db.prepare('UPDATE payroll_inputs SET plus=?, minus=?, advance=?, note=? WHERE month=? AND user_id=?').run(Math.max(0, adj), Math.max(0, -adj), advance, note, month, r.user_id);
+      Object.assign(r, { app_commission: a.commission, app_tips: a.tip_shared + a.tip_private, app_total: a.net, excel_commission: p.commission, excel_tips: p.tips,
+        excel_total: Math.round(p.total), plus: Math.max(0, adj), minus: Math.max(0, -adj), advance, net: Math.round(p.total) - advance, excel_due: p.due != null ? Math.round(p.due) : null, note });
+      delete r.x;
+    }
+    if (apply) {
+      db.exec('RELEASE pr_import');
+      if (lock && !rows.some((r) => r.error)) db.prepare('INSERT INTO payroll_locks(month,data,locked_by) VALUES (?,?,?)').run(month, JSON.stringify(compute(month)), user.id);
+      audit(user.id, 'payroll_import', 'payroll', null, { month, sheet: x.sheet, rows: rows.map((r) => ({ name: r.name, total: r.excel_total, plus: r.plus, minus: r.minus, advance: r.advance, error: r.error })), lock });
+    } else { db.exec('ROLLBACK TO pr_import'); db.exec('RELEASE pr_import'); }
+  } catch (e) { db.exec('ROLLBACK TO pr_import'); db.exec('RELEASE pr_import'); throw e; }
+  return { month, sheet: x.sheet, rows, applied: apply, locked: apply && lock && !rows.some((r) => r.error) };
+}
+
+module.exports = { mount, compute, payroll, parseTiers, progressive, importPayroll };
