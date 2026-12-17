@@ -1287,3 +1287,30 @@ test('Thu nợ gộp theo khách: trả 1 lần trừ hóa đơn cũ nhất trư
   assert.equal(r.left, 0); assert.equal(D.openDebts(c).length, 0);
   for (const x of [a, b]) db.prepare("UPDATE visits SET status='deleted' WHERE id=?").run(x);
 });
+
+test('Nhập bảng lương từ Excel: tổng thu nhập = file, ứng = tip đã trả, thực nhận = còn phải trả; chốt luôn', async () => {
+  const P = require('../server/payroll');
+  const ExcelJS = require('exceljs');
+  const owner = db.prepare("SELECT * FROM users WHERE role='owner' ORDER BY id").get();
+  const st = db.prepare("SELECT id, full_name FROM users WHERE role<>'owner' AND active=1 AND works<>0 ORDER BY id LIMIT 2").all();
+  const wb = new ExcelJS.Workbook(); const ws = wb.addWorksheet('Nhập Bảng lương');
+  ws.addRow(['BẢNG LƯƠNG']); ws.addRow([]);
+  ws.addRow(['Khoản', 'Chị ' + st[0].full_name, st[1].full_name, 'Ghi chú']);
+  ws.addRow(['Lương cứng', 6000000, 6000000]); ws.addRow(['Công chuẩn', 26, 26]); ws.addRow(['Công (nhập tay)', 26, 26]);
+  ws.addRow(['Phụ cấp', 4000000, 0]); ws.addRow(['Tên phụ cấp', 'Phụ cấp thu ngân', '']); ws.addRow(['Cộng khác', 0, 346154]);
+  ws.addRow(['Hoa hồng', 6847886, 1943262]); ws.addRow(['Tip chung + riêng', 2436833, 3114500]);
+  ws.addRow(['TỔNG THU NHẬP', 19284719, 11403916]); ws.addRow(['Đã trả tip 05/12', 2436833, 3114500]); ws.addRow(['CÒN PHẢI TRẢ', 16847886, 8289416]);
+  const buf = Buffer.from(await wb.xlsx.writeBuffer());
+  const m = '2024-09';
+  let r = await P.importPayroll(buf, m, owner, {});
+  assert.equal(r.rows.length, 2); assert.ok(!r.rows.some((x) => x.error), JSON.stringify(r.rows));
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM payroll_inputs WHERE month=?').get(m).n, 0, 'kiểm tra không ghi');
+  r = await P.importPayroll(buf, m, owner, { apply: true, lock: true });
+  assert.ok(r.locked);
+  const pr = P.payroll(m);
+  const a = pr.rows.find((x) => x.user_id === st[0].id), b = pr.rows.find((x) => x.user_id === st[1].id);
+  assert.equal(a.net, 16847886); assert.equal(b.net, 8289416);
+  assert.equal(a.advance, 2436833); assert.equal(a.allowance, 4000000); assert.equal(a.kpi, 0);
+  await assert.rejects(() => P.importPayroll(buf, m, owner, {}), /đã chốt/);
+  db.prepare('DELETE FROM payroll_locks WHERE month=?').run(m);
+});

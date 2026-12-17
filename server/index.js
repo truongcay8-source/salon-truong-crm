@@ -1095,6 +1095,11 @@ stockMod.mount(app, { MGR, OWNER });
 
 // ---------- Nhập / xuất Excel ----------
 const xlsxUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 60 * 1024 * 1024 } }); // sổ chi phí có ảnh hóa đơn ~20MB+
+// Bảng lương: nhập từ Excel (Kiểm tra → Nhập, có thể chốt luôn)
+app.post('/api/payroll/import', OWNER, xlsxUpload.single('file'), async (req, res) => {
+  if (!req.file) throw bad('Chưa chọn file Excel');
+  res.json(await require('./payroll').importPayroll(req.file.buffer, req.body.month, req.user, { apply: req.body.dry_run === '0', lock: req.body.lock === '1' }));
+});
 app.post('/api/import', MGR, xlsxUpload.single('file'), async (req, res) => {
   if (!req.file) throw bad('Chưa chọn file Excel');
   const opts = { dryRun: req.body.dry_run !== '0', includeHistory: req.body.include_history === '1', bookMoney: req.body.book_money !== '0', updatePast: req.body.update_past === '1' && req.user.role === 'owner' };

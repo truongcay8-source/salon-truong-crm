@@ -3153,7 +3153,7 @@ VIEWS.payroll = async (main) => {
   const shift = (n) => { const [y, m] = month.split('-').map(Number); const d = new Date(Date.UTC(y, m - 1 + n, 1)); return d.toISOString().slice(0, 7); };
   const T = r.totals;
   main.innerHTML = header('💰 Bảng lương', 'Chỉ tài khoản Lãnh đạo thấy trang này. Hoa hồng, phụ thu, thẻ, tip lấy thẳng từ hóa đơn.',
-    `<button class="btn" id="pxl">📥 Xuất Excel</button>${r.locked ? '<button class="btn" id="unlock">🔓 Mở chốt</button>' : '<button class="btn primary" id="lock">🔒 Chốt lương tháng</button>'}`) +
+    `<button class="btn" id="pxl">📥 Xuất Excel</button>${r.locked ? '' : '<button class="btn" id="pimp">📤 Nhập từ Excel</button>'}${r.locked ? '<button class="btn" id="unlock">🔓 Mở chốt</button>' : '<button class="btn primary" id="lock">🔒 Chốt lương tháng</button>'}`) +
     `<div class="card"><div class="row"><button class="btn sm" id="pm">‹</button><input type="month" id="mo" value="${month}" style="width:auto"><button class="btn sm" id="nm">›</button>
       ${r.locked ? `<span class="badge ok">Đã chốt ${esc(r.locked.at)}${r.locked.by ? ' · ' + esc(r.locked.by) : ''}</span><span class="small muted">Số liệu giữ nguyên như lúc chốt, sửa hóa đơn không làm đổi.</span>` : '<span class="small muted">Chưa chốt: số tự cập nhật theo hóa đơn. Cuối tháng kiểm tra xong thì bấm Chốt.</span>'}</div></div>
     <div class="grid kpis"><div class="kpi"><div class="l">Tổng thực nhận</div><div class="v">${money(T.net)}</div><div class="s">${r.rows.length} người</div></div>
@@ -3168,6 +3168,31 @@ VIEWS.payroll = async (main) => {
       <div class="small muted" style="margin-top:8px">Hoa hồng = HH dịch vụ tự làm + HH phụ + HH bán thẻ + phần phụ thu. Thưởng DS tính trên <b>DS tính thưởng</b> (không tính thẻ tri ân, khách ưu đãi đặc biệt). Ngày công lấy theo trang Chấm công; chưa chấm thì lấy công chuẩn trừ ngày off đã duyệt; bạn sửa tay được ở phiếu.</div></div>`;
   const go2 = (m) => go('payroll', { month: m });
   $('#pm').onclick = () => go2(shift(-1)); $('#nm').onclick = () => go2(shift(1)); $('#mo').onchange = (e) => e.target.value && go2(e.target.value);
+  if ($('#pimp')) $('#pimp').onclick = () => {
+    openModal('📤 Nhập bảng lương từ Excel · tháng ' + month, `<form id="pif"><div class="small muted">File có tab <b>"Nhập Bảng lương"</b>: cột A là khoản, mỗi nhân viên 1 cột (Lương cứng, Công chuẩn, Công, Phụ cấp, Cộng khác, Hoa hồng, Tip, TỔNG THU NHẬP, Đã trả tip, CÒN PHẢI TRẢ).
+      App đặt lương cứng/phụ cấp/công như file, tắt KPI/bù sàn/bậc thưởng, rồi tự ghi <b>Cộng/Trừ khác</b> để tổng thu nhập đúng bằng file; tip đã trả ghi vào <b>Ứng lương</b>.</div>
+      <input type="file" name="file" accept=".xlsx" required style="margin-top:8px">
+      <label class="row" style="gap:6px;margin-top:8px"><input type="checkbox" name="lock" checked style="width:auto"> Chốt lương tháng luôn sau khi nhập</label>
+      <div id="piR" style="margin-top:8px"></div><div class="err"></div>
+      <div class="modal-foot"><button type="button" class="btn" onclick="closeModal()">Hủy</button><button type="button" class="btn" id="piC">Kiểm tra</button><button type="button" class="btn primary" id="piA" disabled>Nhập</button></div></form>`, true);
+    const f = $('#pif');
+    const send = async (apply) => {
+      if (!f.file.files[0]) throw new Error('Chọn file Excel');
+      const fd = new FormData(); fd.append('file', f.file.files[0]); fd.append('month', month); fd.append('dry_run', apply ? '0' : '1'); fd.append('lock', f.lock.checked ? '1' : '0');
+      return api('/payroll/import', { method: 'POST', body: fd });
+    };
+    const show = (x) => {
+      $('#piR').innerHTML = `<div class="small muted">Tab: ${esc(x.sheet)}</div><div class="table-wrap"><table><thead><tr><th>Nhân viên</th><th class="num">HH app</th><th class="num">HH file</th><th class="num">Tip app</th><th class="num">Tip file</th><th class="num">Cộng / trừ khác</th><th class="num">Ứng (tip đã trả)</th><th class="num">Tổng thu nhập</th><th class="num">Thực nhận</th></tr></thead><tbody>
+        ${x.rows.map((y) => y.error ? `<tr><td>${esc(y.name)}</td><td colspan="8" class="bad-t">${esc(y.error)}</td></tr>` : `<tr><td><b>${esc(y.user_name)}</b></td><td class="num">${money(y.app_commission)}</td><td class="num">${y.excel_commission != null ? money(y.excel_commission) : ''}</td>
+          <td class="num">${money(y.app_tips)}</td><td class="num">${y.excel_tips != null ? money(y.excel_tips) : ''}</td><td class="num">${y.plus ? '+' + money(y.plus) : y.minus ? '−' + money(y.minus) : '0'}</td><td class="num">${money(y.advance)}</td>
+          <td class="num"><b>${money(y.excel_total)}</b></td><td class="num"><b>${money(y.net)}</b>${y.excel_due != null && y.excel_due !== y.net ? `<div class="small bad-t">file ghi ${money(y.excel_due)}</div>` : ''}</td></tr>`).join('')}</tbody></table></div>`;
+    };
+    $('#piC').onclick = () => guard($('#piC'), async () => { const x = await send(false); show(x); $('#piA').disabled = x.rows.some((y) => y.error); });
+    $('#piA').onclick = () => guard($('#piA'), async () => {
+      if (!confirm(f.lock.checked ? `Nhập và CHỐT lương tháng ${month} theo file?` : `Nhập bảng lương tháng ${month} theo file?`)) return;
+      const x = await send(true); closeModal(); toast(x.locked ? 'Đã nhập và chốt lương ' + month : 'Đã nhập bảng lương ' + month); VIEWS.payroll(main);
+    });
+  };
   $('#pxl').onclick = () => guard($('#pxl'), async () => {
     const res = await api('/payroll/export?month=' + month, { raw: true });
     if (!res.ok) throw new Error('Không xuất được file');
