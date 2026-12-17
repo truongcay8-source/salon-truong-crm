@@ -327,6 +327,10 @@ app.post('/api/customers', (req, res) => {
   audit(req.user.id, 'create_customer', 'customer', id, { code, name: c.name });
   res.json({ id, code });
 });
+// Khách nghi trùng (tên viết sai) → Lãnh đạo bấm Gộp / Khác người
+app.get('/api/customers/dup-suspects', OWNER, (req, res) => res.json(require('./custdup').suspects()));
+app.post('/api/customers/merge', OWNER, (req, res) => res.json(require('./custdup').merge(int(req.body.from), int(req.body.to), req.user)));
+app.post('/api/customers/not-dup', OWNER, (req, res) => res.json(require('./custdup').notDup(int(req.body.a), int(req.body.b), req.user)));
 app.get('/api/customers/:id', (req, res) => {
   const id = int(req.params.id);
   const c = db.prepare(`SELECT c.*, s.full_name staff_name, f.full_name formula_by_name FROM customers c LEFT JOIN users s ON s.id=c.staff_id
