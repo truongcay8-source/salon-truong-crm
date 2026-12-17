@@ -129,7 +129,7 @@ const USER_REFS = [
   ['customers', ['staff_id', 'created_by', 'formula_by']], ['appointments', ['taken_by', 'assistant_id', 'created_by', 'staff_id', 'cancelled_by']],
   ['cards', ['consultant_id', 'created_by', 'seller_id']], ['card_txns', ['created_by']],
   ['visits', ['tip_private_to', 'created_by', 'assistant_id', 'main_staff_id', 'debt_paid_by']], ['visit_items', ['staff_id', 'assistant_id']],
-  ['photos', ['created_by']], ['reminder_log', ['created_by']], ['staff_off', ['decided_by', 'created_by', 'user_id']], ['attendance', ['created_by', 'user_id']],
+  ['debt_payments', ['created_by']], ['photos', ['created_by']], ['reminder_log', ['created_by']], ['staff_off', ['decided_by', 'created_by', 'user_id']], ['attendance', ['created_by', 'user_id']],
   ['materials', ['ordered_by', 'reported_by']], ['stock_moves', ['created_by']], ['tip_paid', ['paid_by', 'user_id']],
   ['payroll_params', ['user_id']], ['payroll_inputs', ['user_id']], ['payroll_locks', ['locked_by']], ['other_income', ['created_by']],
   ['cash_closes', ['user_id']], ['chat_messages', ['linked_by', 'user_id']], ['chat_reads', ['user_id']], ['expenses', ['decided_by', 'created_by', 'reimbursed_by']],
@@ -346,7 +346,7 @@ app.get('/api/customers/:id', (req, res) => {
   c.family = family.members(id);
   c.hair_log = visits.filter((v) => v.hair_before || v.result || v.formula).slice(0, 20)
     .map((v) => ({ id: v.id, date: v.date, staff: v.main_staff_name, services: v.items.map((i) => i.name).join(' + '), hair_before: v.hair_before, result: v.result, formula: v.formula }));
-  c.debt = db.prepare("SELECT COALESCE(SUM(debt),0) s FROM visits WHERE customer_id=? AND status='done' AND debt>0 AND debt_paid_at IS NULL").get(c.id).s;
+  c.debt = db.prepare(`SELECT COALESCE(SUM(${require('./debts').LEFT_SQL}),0) s FROM visits v WHERE v.customer_id=? AND v.status='done' AND v.debt>0 AND v.debt_paid_at IS NULL`).get(c.id).s;
   c.stats = { visits: visits.length, spend: req.user.role !== 'owner' ? null : visits.reduce((s, v) => s + (v.total || 0), 0), last_visit: visits[0] ? visits[0].date : null };
   res.json(c);
 });
@@ -362,7 +362,7 @@ app.get('/api/customers/:id/quick', (req, res) => {
   c.visit_count = db.prepare("SELECT COUNT(*) n FROM visits WHERE customer_id=? AND status='done'").get(id).n;
   c.cards = db.prepare("SELECT * FROM cards WHERE customer_id=? AND status='active' ORDER BY id DESC").all(id).map(L.cardRow)
     .filter((x) => x.balance > 0).map((x) => ({ id: x.id, code: x.code, name: x.name, balance: x.balance, gift: x.sale_type === 'gift', expires_at: x.expires_at }));
-  c.debt = db.prepare("SELECT COALESCE(SUM(debt),0) s FROM visits WHERE customer_id=? AND status='done' AND debt>0 AND debt_paid_at IS NULL").get(id).s;
+  c.debt = db.prepare(`SELECT COALESCE(SUM(${require('./debts').LEFT_SQL}),0) s FROM visits v WHERE v.customer_id=? AND v.status='done' AND v.debt>0 AND v.debt_paid_at IS NULL`).get(id).s;
   c.today_appt = db.prepare(`SELECT a.id, a.time, a.service, a.staff_id, a.assistant_id, a.status, u.full_name staff_name, v.id visit_id, v.code visit_code FROM appointments a LEFT JOIN users u ON u.id=a.staff_id
     LEFT JOIN visits v ON v.id=a.visit_id AND v.status='done' WHERE a.customer_id=? AND a.date=? AND a.status IN ('booked','arrived','done') ORDER BY a.time LIMIT 1`).get(id, today()) || null;
   c.next_appt = db.prepare(`SELECT a.date, a.time, a.service, u.full_name staff_name FROM appointments a LEFT JOIN users u ON u.id=a.staff_id
@@ -495,6 +495,12 @@ app.post('/api/visits/:id/mark-paid', OWNER, (req, res) => {
   const v = db.prepare("SELECT id, payment_method, note, debt, debt_paid_at, cash_paid FROM visits WHERE id=? AND status='done'").get(int(req.params.id));
   if (!v) throw new HttpError(404, 'Không tìm thấy lượt');
   const m = str(req.body && req.body.method);
+  const b = req.body || {};
+  // Trả 1 phần / không phải trả → qua sổ thu nợ (ô hồng tự chuyển thành nợ)
+  if (b.waive || int(b.amount) > 0 || (v.debt > 0 && !v.debt_paid_at)) {
+    if (!(v.debt > 0 && !v.debt_paid_at) && !require('./debts').isPink(v)) throw bad('Lượt này không còn khoản chưa thu');
+    return res.json(require('./debts').settle(v.id, { amount: b.amount, method: m, waive: !!b.waive, note: b.note }, req.user));
+  }
   if (!getSettings().payment_methods.split(',').map((x) => x.trim()).includes(m)) throw bad('Chọn hình thức thanh toán');
   let done = false;
   if (!v.payment_method && /CHƯA THANH TOÁN/.test(v.note || '')) {
@@ -700,7 +706,7 @@ app.get('/api/visits/export', OWNER, async (req, res) => {
   vs.forEach((v, k) => {
     const r = { date: dmy(v.date), time: v.time || '', code: v.code, customer: v.customer_name, phone: v.customer_phone || '', services: v.items.map((i) => i.name).join(' + '),
       main: v.main_staff_name || '', sub: v.items.reduce((a, i) => a + i.price, 0), sur: v.surcharge || 0, disc: v.discount || 0, total: v.total,
-      card: v.card_paid || 0, card_code: v.card_code || '', cash: v.cash_paid || 0, debt: v.debt && !v.debt_paid_at ? v.debt : 0, method: v.payment_method || '', tip: v.tip || 0, tip_p: v.tip_private || 0,
+      card: v.card_paid || 0, card_code: v.card_code || '', cash: v.cash_paid || 0, debt: require('./debts').left(v), method: v.payment_method || '', tip: v.tip || 0, tip_p: v.tip_private || 0,
       note: String(v.note || '').replace(/^Sổ đặt lịch: /, '') };
     for (const [id, x] of per[k].m) { r['m' + id] = x; sum['m' + id] = (sum['m' + id] || 0) + x; }
     for (const [id, x] of per[k].a) { r['a' + id] = x; sum['a' + id] = (sum['a' + id] || 0) + x; }
@@ -734,7 +740,7 @@ app.get('/api/visits/export', OWNER, async (req, res) => {
   const s3 = mk('Tổng theo thợ', [['Thợ', 'name', 16], ['Số DV làm chính', 'n_main', 10], ['DS làm chính', 'ds_main', 14, 1], ['HH làm chính', 'hh_main', 13, 1],
     ['Số DV làm phụ', 'n_asst', 10], ['DS làm phụ', 'ds_asst', 13, 1], ['HH làm phụ', 'hh_asst', 12, 1], ['Phụ thu được chia', 'sc', 13, 1]]);
   for (const r of [...tot.values()].sort((x, y) => y.ds_main - x.ds_main)) s3.addRow(r);
-  s3.addRow({ name: '(HH ở đây là theo hóa đơn, chưa trừ phần khách còn nợ – số chốt lương xem ở Bảng lương)' });
+  s3.addRow({ name: '(HH ở đây là theo hóa đơn, chưa trừ phần khách còn nợ và phần trả bằng thẻ tri ân – số chốt lương xem ở Bảng lương)' });
   audit(req.user.id, 'export_visits', 'visit', null, { from, to, count: vs.length });
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   res.setHeader('Content-Disposition', `attachment; filename="hoa-don-${from}_${to}.xlsx"`);

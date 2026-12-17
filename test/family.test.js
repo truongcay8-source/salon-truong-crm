@@ -1007,11 +1007,13 @@ test('Khách nợ: phần chưa trả treo, chưa tính DS/HH; trả tháng sau 
   assert.equal(r.sales - m0.sales, 400000); assert.equal(r.main_commission - m0.main_commission, 40000); assert.equal(r.hold_sales - m0.hold_sales, 600000);
   assert.ok(r.hold_list.some((x) => x.code === 'HOLD1'));
   db.prepare("UPDATE visits SET debt_paid_at='2024-04-05', debt_paid_method='Tiền mặt' WHERE id=?").run(id);
+  db.prepare("INSERT INTO debt_payments(visit_id,date,amount,method,kind) VALUES (?,'2024-04-05',600000,'Tiền mặt','pay')").run(id);
   r = row('2024-03-01', '2024-03-31');
   assert.equal(r.sales - m0.sales, 400000, 'trả sang tháng sau: tháng gốc vẫn treo phần nợ');
   const a = row('2024-04-01', '2024-04-30');
   assert.equal(a.late_sales - a0.late_sales, 600000); assert.equal(a.main_commission - a0.main_commission, 60000);
   db.prepare("UPDATE visits SET debt_paid_at='2024-03-20' WHERE id=?").run(id);
+  db.prepare("UPDATE debt_payments SET date='2024-03-20' WHERE visit_id=?").run(id);
   r = row('2024-03-01', '2024-03-31');
   assert.equal(r.sales - m0.sales, 1000000); assert.equal(r.hold_sales - m0.hold_sales, 0);
   db.prepare("UPDATE visits SET status='deleted' WHERE id=?").run(id);
@@ -1211,4 +1213,57 @@ test('Nhập sổ mỹ phẩm 2 lần không cộng tồn 2 lần; khớp hàng 
   const s3 = (await I.importWorkbook(await build(6), {}, u)).summary;
   assert.equal(s3.purchases_updated, 1); assert.equal(tot(m.id), 6, 'file sửa SL → cập nhật theo file');
   assert.ok(St.avgCost(cnt) > 0);
+});
+
+test('Hoa hồng chỉ tính trên tiền thực thu: phần trả bằng thẻ tri ân không có HH', () => {
+  const L = require('../server/logic');
+  const s = db.prepare("SELECT id FROM users WHERE role<>'owner' AND active=1 ORDER BY id").get().id;
+  const c = db.prepare("SELECT id FROM customers WHERE deleted=0 AND COALESCE(owner_family,0)=0 ORDER BY id").get().id;
+  const row = () => L.salesReport('2024-06-01', '2024-06-30', { role: 'owner' }).rows.find((x) => x.user_id === s) || { main_commission: 0, sales: 0 };
+  const b = row();
+  const card = db.prepare("INSERT INTO cards(code,customer_id,name,price,value,sold_at,sale_type,status) VALUES ('TRIAN-T1',?,'Thẻ tri ân 1Tr',0,1000000,'2024-06-01','gift','closed')").run(c).lastInsertRowid;
+  // Bill 1,5tr (HH 10% = 150k), trừ thẻ tri ân 1tr, khách trả 500k → HH chỉ 50k
+  const id = db.prepare("INSERT INTO visits(code,customer_id,date,time,main_staff_id,subtotal,surcharge,discount,total,card_id,card_paid,cash_paid,payment_method,main_commission,assistant_commission,tip,status) VALUES ('GIFTHH',?,'2024-06-10','10:00',?,1500000,0,0,1500000,?,1000000,500000,'Tiền mặt',150000,0,0,'done')").run(c, s, card).lastInsertRowid;
+  const r = row();
+  assert.equal(r.main_commission - b.main_commission, 50000);
+  assert.equal(r.sales - b.sales, 1500000, 'doanh số vẫn ghi đủ bill');
+  db.prepare("UPDATE visits SET status='deleted' WHERE id=?").run(id);
+});
+
+test('Thu nợ: trả 1 phần nhiều lần, không phải trả (bỏ nợ), ô hồng chuyển thành nợ', async () => {
+  const L = require('../server/logic'); const D = require('../server/debts');
+  const owner = db.prepare("SELECT * FROM users WHERE role='owner' ORDER BY id").get();
+  const s = db.prepare("SELECT id FROM users WHERE role<>'owner' AND active=1 ORDER BY id").get().id;
+  const c = db.prepare('SELECT id FROM customers WHERE deleted=0 ORDER BY id').get().id;
+  const td = L.today();
+  const id = db.prepare("INSERT INTO visits(code,customer_id,date,time,main_staff_id,subtotal,surcharge,discount,total,card_paid,cash_paid,payment_method,debt,main_commission,assistant_commission,tip,status) VALUES ('PART1',?,?,'10:00',?,1000000,0,0,1000000,0,200000,'Tiền mặt',800000,100000,0,0,'done')").run(c, td, s).lastInsertRowid;
+  db.prepare("INSERT INTO visit_items(visit_id,name,grp,price,qty,commission_rate) VALUES (?,'Uốn','Hóa chất',1000000,1,0.1)").run(id);
+  const row = () => L.salesReport(td, td, { role: 'owner' }).rows.find((x) => x.user_id === s);
+  const h0 = row().hold_sales;
+  let r = D.settle(id, { amount: 300000, method: 'Tiền mặt' }, owner);
+  assert.equal(r.amount, 300000); assert.equal(r.left, 500000);
+  assert.equal(row().hold_sales, h0 - 300000, 'phần đã trả thôi treo');
+  assert.throws(() => D.settle(id, { amount: 900000, method: 'Chuyển khoản' }, owner), /chỉ còn nợ/);
+  assert.throws(() => D.settle(id, { waive: true }, { id: s, role: 'staff' }), /Lãnh đạo/);
+  r = D.settle(id, { amount: 100000, method: 'Chuyển khoản' }, owner);
+  assert.equal(r.left, 400000);
+  r = D.settle(id, { waive: true, note: 'khách quen' }, owner);
+  assert.equal(r.amount, 400000); assert.equal(r.left, 0);
+  const v = db.prepare('SELECT * FROM visits WHERE id=?').get(id);
+  assert.equal(v.total, 600000); assert.equal(v.discount, 400000); assert.equal(v.debt, 400000); assert.equal(v.debt_paid_at, td);
+  assert.equal(v.main_commission, 60000, 'HH tính lại theo tiền thực thu');
+  assert.match(v.discount_reason, /Bỏ nợ 400\.000đ/);
+  assert.equal(L.heldAmount(v, td), 0);
+  const sm = L.salesReport(td, td, { role: 'owner' }).summary;
+  assert.ok(sm.debt_in >= 400000);
+  assert.equal(D.history(id).length, 3);
+  assert.throws(() => D.settle(id, { amount: 1, method: 'Tiền mặt' }, owner), /trả hết nợ/);
+  // Ô hồng: thu 1 phần → thành nợ
+  const p = db.prepare("INSERT INTO visits(code,customer_id,date,time,main_staff_id,subtotal,surcharge,discount,total,card_paid,cash_paid,payment_method,debt,main_commission,assistant_commission,tip,note,status) VALUES ('PINK1',?,?,'11:00',?,500000,0,0,500000,0,500000,NULL,0,50000,0,0,'CHƯA THANH TOÁN','done')").run(c, td, s).lastInsertRowid;
+  r = D.settle(p, { amount: 200000, method: 'Tiền mặt' }, owner);
+  assert.equal(r.left, 300000);
+  const pv = db.prepare('SELECT * FROM visits WHERE id=?').get(p);
+  assert.equal(pv.cash_paid, 0); assert.equal(pv.debt, 500000);
+  assert.equal(L.heldAmount(pv, td), 300000);
+  for (const x of [id, p]) db.prepare("UPDATE visits SET status='deleted' WHERE id=?").run(x);
 });

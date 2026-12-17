@@ -280,6 +280,16 @@ function seedLevels() {
   if (!db.prepare('PRAGMA table_info(visits)').all().some((c) => c.name === 'debt')) {
     db.exec('ALTER TABLE visits ADD COLUMN debt INTEGER NOT NULL DEFAULT 0; ALTER TABLE visits ADD COLUMN debt_paid_at TEXT; ALTER TABLE visits ADD COLUMN debt_paid_method TEXT; ALTER TABLE visits ADD COLUMN debt_paid_by INTEGER');
   }
+  // Thu nợ từng phần / bỏ nợ (Vinh 17/12): mỗi lần khách trả 1 dòng; nợ còn = debt − tổng đã trả. debt_paid_at = ngày trả xong.
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='debt_payments'").get()) {
+    db.exec(`CREATE TABLE debt_payments (
+      id INTEGER PRIMARY KEY, visit_id INTEGER NOT NULL REFERENCES visits(id), date TEXT NOT NULL, amount INTEGER NOT NULL,
+      method TEXT, kind TEXT NOT NULL DEFAULT 'pay' CHECK (kind IN ('pay','waive')), note TEXT,
+      created_by INTEGER REFERENCES users(id), created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')));
+      CREATE INDEX idx_debt_payments_visit ON debt_payments(visit_id); CREATE INDEX idx_debt_payments_date ON debt_payments(date);
+      INSERT INTO debt_payments(visit_id,date,amount,method,kind,created_by)
+        SELECT id, debt_paid_at, debt, debt_paid_method, 'pay', debt_paid_by FROM visits WHERE debt>0 AND debt_paid_at IS NOT NULL;`);
+  }
   // Bán thẻ 2 người: người tư vấn/giới thiệu + % hoa hồng của người chốt
   if (!db.prepare('PRAGMA table_info(cards)').all().some((c) => c.name === 'consultant_id')) {
     db.exec('ALTER TABLE cards ADD COLUMN consultant_id INTEGER REFERENCES users(id); ALTER TABLE cards ADD COLUMN seller_share INTEGER NOT NULL DEFAULT 100; ALTER TABLE cards ADD COLUMN consultant_commission INTEGER NOT NULL DEFAULT 0');
