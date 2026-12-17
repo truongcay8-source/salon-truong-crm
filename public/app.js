@@ -910,10 +910,41 @@ async function showReceipt(id) {
     `Tổng dịch vụ: ${money(v.total)}`, v.card_paid ? `Trừ thẻ: −${money(v.card_paid)}` : '', `Thanh toán: ${money(paid)}${v.payment_method && paid ? ' (' + v.payment_method + ')' : ''}`, v.debt && !v.debt_paid_at ? `Còn nợ: ${money(v.debt)}` : '',
     r.card_balance != null ? `Số dư thẻ còn lại: ${money(r.card_balance)}` : '',
     ...(v.warranties && v.warranties.length ? ['', 'BẢO HÀNH:', ...warrantyLines(v.warranties), WARRANTY_EXCLUDE] : []), '', s.footer || ''].filter((x, i, arr) => x !== '' || (arr[i - 1] !== '' && i > 0)).join('\n');
-  openModal('Hóa đơn ' + v.code, html + `<div class="modal-foot"><button class="btn" id="rcPrint">🖨 In</button><button class="btn primary" id="rcCopy">📋 Copy gửi Zalo</button>
+  // Lãnh đạo sửa / xóa lần trả nợ đã ghi (không in ra hóa đơn)
+  const dh = isOwner() ? (v.debt_history || []) : [];
+  const dhBox = dh.length ? `<div class="card" style="margin:10px 0 0;padding:8px 10px"><b class="small">✏ Các lần trả nợ (chỉ Lãnh đạo sửa)</b>
+    ${dh.map((p) => `<div class="stat-line"><span class="small">${dmy(p.date)} · ${p.kind === 'waive' ? 'Không phải trả' : esc(p.method || '')} · <b>${money(p.amount)}</b>${p.by_name ? ` <span class="muted">(${esc(p.by_name)} ghi)</span>` : ''}</span>
+      <span class="nowrap"><button class="btn sm" data-dpe="${p.id}">✏ Sửa</button> <button class="btn sm danger" data-dpd="${p.id}">🗑</button></span></div>`).join('')}</div>` : '';
+  openModal('Hóa đơn ' + v.code, html + dhBox + `<div class="modal-foot"><button class="btn" id="rcPrint">🖨 In</button><button class="btn primary" id="rcCopy">📋 Copy gửi Zalo</button>
     ${v.customer_phone ? `<a class="btn" href="https://zalo.me/${esc(v.customer_phone)}" target="_blank" rel="noopener">Mở Zalo khách</a>` : ''}</div>`);
   $('#rcPrint').onclick = () => window.print();
   $('#rcCopy').onclick = () => copyText(text);
+  $$('[data-dpe]').forEach((b) => (b.onclick = () => debtPayEdit(dh.find((x) => x.id === Number(b.dataset.dpe)), v, () => showReceipt(id))));
+  $$('[data-dpd]').forEach((b) => (b.onclick = async () => {
+    const p = dh.find((x) => x.id === Number(b.dataset.dpd));
+    if (!confirm(p.kind === 'waive' ? `Xóa lần "không phải trả" ${money(p.amount)}? Khách sẽ NỢ LẠI số này, hóa đơn tăng lại.` : `Xóa lần trả nợ ${money(p.amount)} ngày ${dmy(p.date)}? Khách sẽ còn nợ lại số này.`)) return;
+    try { await api('/debt-payments/' + p.id, { method: 'DELETE' }); toast('Đã xóa lần trả nợ'); showReceipt(id); } catch (er) { toast(er.message); }
+  }));
+}
+function debtPayEdit(p, v, back) {
+  const ms = S.settings.payment_methods.slice(0, 3);
+  const w = p.kind === 'waive';
+  openModal('Sửa lần trả nợ · ' + v.code, `<form id="dpf">
+    <label>Ngày khách trả<input type="date" name="date" value="${p.date}" min="${v.date}" max="${S.today}" required></label>
+    ${w ? `<div class="small muted">Không phải trả ${money(p.amount)} – chỉ sửa được ngày. Muốn đổi số tiền: xóa rồi ghi lại.</div>` : `
+    <label>Số tiền<input type="number" name="amount" value="${p.amount}" min="1" step="1" inputmode="numeric" required></label>
+    <label>Hình thức<select name="method">${ms.map((m) => `<option${m === p.method ? ' selected' : ''}>${esc(m)}</option>`).join('')}${p.method && !ms.includes(p.method) ? `<option selected>${esc(p.method)}</option>` : ''}</select></label>`}
+    <div class="small muted">Tiền tính vào doanh thu / dòng tiền của ngày khách trả.</div>
+    <div class="err"></div><div class="modal-foot"><button type="button" class="btn" id="dpBack">‹ Quay lại</button><button class="btn primary">Lưu</button></div></form>`);
+  $('#dpBack').onclick = back;
+  $('#dpf').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    try {
+      await api('/debt-payments/' + p.id, { method: 'PUT', body: { date: f.date.value, ...(w ? {} : { amount: Number(f.amount.value), method: f.method.value }) } });
+      toast('Đã sửa lần trả nợ'); back();
+    } catch (er) { $('.err', f).textContent = er.message; }
+  };
 }
 
 // ---------- Lịch hẹn ----------
@@ -1738,7 +1769,7 @@ async function visitForm(v = {}, after) {
     const pa = $('#paidAct'), sb = $('#shortBox'); if (!pa || !sb) return;
     const debt = debtNow();
     sb.innerHTML = debt ? `<div class="debt-note">📝 ${v.debt_paid_at ? `Khách đã trả nợ ${money(debt)} ngày ${dmy(v.debt_paid_at)}` : `Ghi nợ <b>${money(debt)}</b> – khách trả sau, thu ở trang Thu ngân`}
-      ${v.debt_paid_at ? '' : '<button type="button" class="btn sm" id="debtX">Bỏ nợ</button>'}</div>` : '';
+      ${v.debt_paid_at ? '' : '<button type="button" class="btn sm" id="debtX">Bỏ nợ</button>'}${isOwner() && (v.debt_history || []).length ? ` <button type="button" class="btn sm" onclick="closeModal();showReceipt(${v.id})">✏ Sửa lần trả nợ</button>` : ''}</div>` : '';
     if (pa.value === '') { $('#paidHint').textContent = ''; }
     else {
       const extra = Number(pa.value) - (due - debt);

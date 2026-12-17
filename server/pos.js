@@ -128,6 +128,14 @@ function mount(app, { OWNER }) {
     const b = req.body || {};
     res.json(require('./debts').settleCustomer(int(req.params.cid), { amount: b.amount, method: b.method, waive: !!b.waive, note: b.note, date: b.date }, req.user));
   });
+  // Lãnh đạo sửa (ngày/hình thức/số tiền) hoặc xóa 1 lần trả nợ đã ghi
+  app.put('/api/debt-payments/:id', (req, res) => {
+    const b = req.body || {};
+    res.json(require('./debts').editPayment(int(req.params.id), { date: b.date, amount: b.amount, method: b.method }, req.user));
+  });
+  app.delete('/api/debt-payments/:id', (req, res) => {
+    res.json(require('./debts').deletePayment(int(req.params.id), req.user));
+  });
   // Kết ca: nhập số tiền mặt đếm được (đếm mù). Ai cũng gửi được, mỗi người nhiều lần (lần sau là đếm lại)
   app.post('/api/pos/close', (req, res) => {
     const b = req.body || {};

@@ -1288,6 +1288,42 @@ test('Thu nợ gộp theo khách: trả 1 lần trừ hóa đơn cũ nhất trư
   for (const x of [a, b]) db.prepare("UPDATE visits SET status='deleted' WHERE id=?").run(x);
 });
 
+test('Lãnh đạo sửa / xóa lần trả nợ đã ghi (vd trả ngày 15 mà bấm thu ngày 17)', () => {
+  const L = require('../server/logic'); const D = require('../server/debts');
+  const owner = db.prepare("SELECT * FROM users WHERE role='owner' ORDER BY id").get();
+  const s = db.prepare("SELECT id FROM users WHERE role<>'owner' AND active=1 ORDER BY id").get().id;
+  const c = db.prepare('SELECT id FROM customers WHERE deleted=0 ORDER BY id').get().id;
+  const id = db.prepare("INSERT INTO visits(code,customer_id,date,time,main_staff_id,subtotal,surcharge,discount,total,card_paid,cash_paid,payment_method,debt,main_commission,assistant_commission,tip,status) VALUES ('EDP1',?,'2024-08-14','10:00',?,2660000,0,0,2660000,0,60000,'Chuyển khoản',2600000,0,0,0,'done')").run(c, s).lastInsertRowid;
+  db.prepare("INSERT INTO visit_items(visit_id,name,grp,price,qty,commission_rate) VALUES (?,'Nhuộm','Hóa chất',2660000,1,0.1)").run(id);
+  D.settle(id, { method: 'Chuyển khoản', date: '2024-08-17' }, owner);
+  const pid = D.history(id)[0].id;
+  assert.throws(() => D.editPayment(pid, { date: '2024-08-15' }, { id: s, role: 'staff' }), /Lãnh đạo/);
+  assert.throws(() => D.editPayment(pid, { date: '2024-08-10' }, owner), /từ ngày làm/);
+  D.editPayment(pid, { date: '2024-08-15', method: 'Tiền mặt' }, owner);
+  let v = db.prepare('SELECT * FROM visits WHERE id=?').get(id);
+  assert.equal(v.debt_paid_at, '2024-08-15'); assert.equal(v.debt_paid_method, 'Tiền mặt');
+  assert.equal(L.salesReport('2024-08-15', '2024-08-15', { role: 'owner' }).summary.debt_in, 2600000, 'tiền sang ngày 15');
+  assert.equal(L.salesReport('2024-08-17', '2024-08-17', { role: 'owner' }).summary.debt_in, 0);
+  // Sửa số tiền nhỏ hơn → còn nợ lại
+  let r = D.editPayment(pid, { amount: 2000000 }, owner);
+  assert.equal(r.left, 600000);
+  assert.equal(db.prepare('SELECT debt_paid_at FROM visits WHERE id=?').get(id).debt_paid_at, null);
+  assert.throws(() => D.editPayment(pid, { amount: 3000000 }, owner), /Tối đa/);
+  // Bỏ nợ phần còn rồi xóa lần bỏ nợ → khách nợ lại, hóa đơn về như cũ
+  D.settle(id, { waive: true }, owner);
+  v = db.prepare('SELECT * FROM visits WHERE id=?').get(id);
+  assert.equal(v.total, 2060000); assert.ok(v.debt_paid_at);
+  const wid = D.history(id).find((p) => p.kind === 'waive').id;
+  r = D.deletePayment(wid, owner);
+  assert.equal(r.left, 600000);
+  v = db.prepare('SELECT * FROM visits WHERE id=?').get(id);
+  assert.equal(v.total, 2660000); assert.equal(v.discount, 0); assert.equal(v.debt, 2600000); assert.equal(v.discount_reason, null); assert.equal(v.debt_paid_at, null);
+  // Xóa lần trả → nợ lại đủ
+  r = D.deletePayment(pid, owner);
+  assert.equal(r.left, 2600000); assert.equal(D.history(id).length, 0);
+  db.prepare("UPDATE visits SET status='deleted' WHERE id=?").run(id);
+});
+
 test('Nhập bảng lương từ Excel: tổng thu nhập = file, ứng = tip đã trả, thực nhận = còn phải trả; chốt luôn', async () => {
   const P = require('../server/payroll');
   const ExcelJS = require('exceljs');
