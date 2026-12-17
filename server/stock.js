@@ -352,6 +352,15 @@ function importPurchases(rows, helpers, summary, user) {
       byName.set(norm(name), mid); byLoose.set(looseKey(name), mid); summary.materials_created++; mats.push({ id: mid, name, sku, size: sz.size, size_unit: sz.size_unit });
       L('materials_new').push(name);
     }
+    // Cột "Giá bán cho khách" trong sổ: giá bán lẻ Lãnh đạo chốt → ghi đè giá bán của sản phẩm bán lẻ
+    const sell = asNum(r.get('Giá bán cho khách'));
+    if (kind === 'retail' && sell > 0) {
+      const cur = db.prepare('SELECT name, kind, sell_price FROM materials WHERE id=?').get(mid);
+      if (cur && cur.kind === 'retail' && cur.sell_price !== Math.round(sell)) {
+        db.prepare('UPDATE materials SET sell_price=? WHERE id=?').run(Math.round(sell), mid);
+        L('prices_set').push(`${cur.name}: ${cur.sell_price ? cur.sell_price.toLocaleString('vi-VN') + ' → ' : ''}${Math.round(sell).toLocaleString('vi-VN')}`);
+      }
+    }
     const date = asDate(r.get('Ngày nhập'));
     const row = [mid, date && date.length === 10 ? date : today(), qty, unitCost || 0, asText(r.get('Nhà cung cấp')), asText(r.get('Số phiếu')), user.id];
     const label = `${ref} · ${name} × ${qty}`;
