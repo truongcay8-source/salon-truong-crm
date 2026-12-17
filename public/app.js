@@ -1430,6 +1430,37 @@ async function dupCustomers(onDone) {
     done(b.dataset.nd, '<span class="badge">Khác người – không hỏi lại</span>');
   })));
 }
+// Lãnh đạo gộp tay: cùng 1 khách mà sổ ghi 2 tên khác hẳn (vd "A Quân lợn +tt" / "a quân lợn ca bill lần trc")
+function mergeCustomerPick(c) {
+  openModal('🔗 Gộp khách với ' + c.name, `<div class="small muted" style="margin-bottom:8px">Tìm hồ sơ kia của cùng khách này. Gộp xong lượt làm, lịch, thẻ, nợ dồn về 1 hồ sơ (nợ cộng chung ở Thu ngân). Không tách lại được.</div>
+    <input id="mgQ" placeholder="Gõ tên hoặc SĐT…" autocomplete="off"><div id="mgL" style="margin-top:8px"></div>`);
+  const q = $('#mgQ'); q.value = (c.name || '').split(/[+(]/)[0].trim();
+  let t;
+  const find = async () => {
+    const r = await api('/customers?limit=30&q=' + encodeURIComponent(q.value.trim()));
+    const rows = r.rows.filter((x) => x.id !== c.id);
+    $('#mgL').innerHTML = rows.length ? rows.map((x) => `<div class="list-item"><span><b>${esc(x.name)}</b> <span class="small muted">${esc(x.code)}${x.phone ? ' · ' + esc(x.phone) : ''} · ${x.visits} lượt${x.last_visit ? ' · ' + dmy(x.last_visit) : ''}</span></span><span class="spacer"></span><button class="btn sm primary" data-mg="${x.id}">Gộp</button></div>`).join('')
+      : '<div class="small muted">Không thấy khách nào</div>';
+    $$('[data-mg]').forEach((b) => (b.onclick = () => {
+      const o = rows.find((x) => x.id === Number(b.dataset.mg));
+      if (c.phone && o.phone && c.phone !== o.phone) return toast('2 khách khác SĐT – không gộp được');
+      // Mặc định giữ hồ sơ có SĐT, sau đó hồ sơ nhiều lượt hơn
+      const cv = c.stats ? c.stats.visits : 0;
+      const keepOther = (!c.phone && o.phone) || (!!c.phone === !!o.phone && o.visits > cv);
+      openModal('Giữ tên nào?', `<div class="small muted" style="margin-bottom:8px">Hồ sơ còn lại gộp vào hồ sơ được giữ. Tên kia app nhớ làm tên gọi khác, lần đồng bộ sổ sau tự nhận đúng khách.</div>
+        <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn ${keepOther ? '' : 'primary'}" id="kA">✓ Giữ “${esc(c.name)}”${c.phone ? ' · ' + esc(c.phone) : ''}</button>
+        <button class="btn ${keepOther ? 'primary' : ''}" id="kB">✓ Giữ “${esc(o.name)}”${o.phone ? ' · ' + esc(o.phone) : ''}</button></div>`);
+      const run = (keep, drop) => guard($(keep === c.id ? '#kA' : '#kB'), async () => {
+        const r2 = await api('/customers/merge', { method: 'POST', body: { from: drop, to: keep } });
+        closeModal(); toast('Đã gộp vào ' + r2.kept.name); go('customer', { id: keep });
+      });
+      $('#kA').onclick = () => run(c.id, o.id);
+      $('#kB').onclick = () => run(o.id, c.id);
+    }));
+  };
+  q.oninput = () => { clearTimeout(t); t = setTimeout(find, 250); };
+  find().catch((e) => toast(e.message));
+}
 VIEWS.customers = async (main) => {
   const q = S.params.q || '';
   const sf = S.params.staff || '';
@@ -1544,7 +1575,7 @@ VIEWS.customer = async (main) => {
   const tab = S.params.tab || 'visits';
   const activeCards = c.cards.filter((x) => x.status === 'active');
   main.innerHTML = header(c.name, `${esc(c.code)} · ${telLinks(c.phone)}${c.relation ? ' · ' + esc(c.relation) : ''}`,
-    `<button class="btn" id="eC">Sửa</button><button class="btn" id="aC">Đặt lịch</button><button class="btn" id="sC">Bán thẻ</button><button class="btn primary" id="vC">🧾 Thu ngân</button>`) +
+    `<button class="btn" id="eC">Sửa</button><button class="btn" id="aC">Đặt lịch</button><button class="btn" id="sC">Bán thẻ</button><button class="btn primary" id="vC">🧾 Thu ngân</button>${isOwner() ? '<button class="btn" id="mgC" title="Cùng 1 người nhưng có 2 hồ sơ">🔗 Gộp khách</button>' : ''}`) +
     `<div class="grid two"><div class="card">
       <div class="stat-line"><span class="muted">Thợ phụ trách</span><b>${c.staff_name ? esc(c.staff_name) : '<span class="badge warn">chưa giao</span>'}</b></div>
       <div class="stat-line"><span class="muted">Số lượt</span><b>${c.stats.visits}</b></div>
@@ -1569,6 +1600,7 @@ VIEWS.customer = async (main) => {
   const reload = () => VIEWS.customer(main);
   $$('[data-tab]').forEach((b) => (b.onclick = () => { history.replaceState({}, '', `#customer?id=${id}&tab=${b.dataset.tab}`); S.params.tab = b.dataset.tab; reload(); }));
   $('#eC').onclick = () => customerForm(c, reload);
+  if ($('#mgC')) $('#mgC').onclick = () => mergeCustomerPick(c);
   $('#fEdit').onclick = () => {
     openModal('Công thức · ' + c.name, `<form id="ff"><textarea name="formula" rows="6" placeholder="Màu, tỷ lệ pha, oxy, thời gian ủ, lưu ý…">${esc(c.formula || '')}</textarea>
       <div class="small muted">Lần sau ghi lượt làm, phiếu thu hiện sẵn công thức này để thợ dùng lại.</div><div class="err"></div><div class="modal-foot"><button class="btn primary">Lưu công thức</button></div></form>`);

@@ -49,6 +49,13 @@ function suspects(limit = 200) {
       const kx = x.key, ky = y.key;
       // Tên 1 chữ ngắn ("Lan"/"Lam") dễ là 2 người → chỉ xét khi trùng hẳn
       const short = Math.min(kx.length, ky.length);
+      // Sổ ghi thêm chữ sau tên ("A Quân lợn +tt", "a quân lợn ca bill lần trc") → tên ngắn là phần đầu tên dài
+      const [ks, kl] = kx.length <= ky.length ? [kx, ky] : [ky, kx];
+      if (kx !== ky && ks.includes(' ') && ks.length >= 6 && kl.startsWith(ks + ' ')) {
+        out.push({ a, b, why: 'Tên này là phần đầu tên kia (sổ ghi thêm chữ)' });
+        if (out.length >= limit) return out;
+        continue;
+      }
       const max = kx === ky ? 0 : short >= 8 ? 2 : short >= 5 && kx.includes(' ') ? 1 : -1;
       if (max < 0) continue;
       const d = kx === ky ? 0 : lev(kx, ky, max);

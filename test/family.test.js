@@ -1367,5 +1367,8 @@ test('Khách nghi trùng: tên sai 1 chữ hiện cặp, gộp xong lần đồn
   assert.equal(C.byAlias('Quâm Lợn'), good, 'lần sau ghi sai vẫn nhận đúng khách');
   const x = ins('KHDUP4', 'Thanh Hương'), y = ins('KHDUP5', 'Thanh Hường');
   assert.ok(has(x, y)); C.notDup(y, x, owner); assert.ok(!has(x, y));
+  // Sổ ghi thêm chữ sau tên → nghi trùng (tên ngắn là phần đầu tên dài)
+  const p1 = ins('KHDUP6', 'A Quân lợn +tt'), p2 = ins('KHDUP7', 'a quân lợn ca bill lân trc');
+  assert.ok(has(p1, p2)); assert.ok(has(good, p2));
   db.prepare("UPDATE visits SET status='deleted' WHERE id=?").run(v);
 });
