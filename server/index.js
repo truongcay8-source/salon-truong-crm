@@ -499,7 +499,7 @@ app.post('/api/visits/:id/mark-paid', OWNER, (req, res) => {
   // Trả 1 phần / không phải trả → qua sổ thu nợ (ô hồng tự chuyển thành nợ)
   if (b.waive || int(b.amount) > 0 || (v.debt > 0 && !v.debt_paid_at)) {
     if (!(v.debt > 0 && !v.debt_paid_at) && !require('./debts').isPink(v)) throw bad('Lượt này không còn khoản chưa thu');
-    return res.json(require('./debts').settle(v.id, { amount: b.amount, method: m, waive: !!b.waive, note: b.note }, req.user));
+    return res.json(require('./debts').settle(v.id, { amount: b.amount, method: m, waive: !!b.waive, note: b.note, date: b.date }, req.user));
   }
   if (!getSettings().payment_methods.split(',').map((x) => x.trim()).includes(m)) throw bad('Chọn hình thức thanh toán');
   let done = false;
