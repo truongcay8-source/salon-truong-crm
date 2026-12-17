@@ -330,7 +330,7 @@ table.fin tr.big td{font-size:1.1em}
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .short-pick { background: #3d1f1c; } :root:not([data-theme="light"]) .debt-note { background: #3a2c14; } }
 :root[data-theme="dark"] .short-pick { background: #3d1f1c; }
 :root[data-theme="dark"] .debt-note { background: #3a2c14; }
-.tipbox summary, .card-more summary { cursor: pointer; padding: 4px 0; }
+.tipbox summary, .card-more summary, .hairbox summary { cursor: pointer; padding: 4px 0; }
 .card-more { margin-top: 6px; }
 .debt-line { flex-wrap: wrap; gap: 6px; }
 

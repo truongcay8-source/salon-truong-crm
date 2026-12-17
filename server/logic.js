@@ -230,7 +230,8 @@ function saveVisit(input, user, existing, opts = {}) {
   }
   // Khách trả thiếu, hẹn trả sau: phần nợ không tính là tiền đã thu. Nợ đã trả rồi thì giữ nguyên.
   let debt = Math.max(0, int(input.debt) || 0);
-  if (!isNew && existing.debt_paid_at) debt = existing.debt || 0;
+  // Đã trả xong hoặc đã trả 1 phần → giữ nguyên số nợ (sửa qua Thu nợ)
+  if (!isNew && (existing.debt_paid_at || db.prepare('SELECT 1 FROM debt_payments WHERE visit_id=?').get(existing.id))) debt = existing.debt || 0;
   if (debt > total - cardPaid) throw bad('Số nợ lớn hơn số khách phải trả');
   const cashPaid = total - cardPaid - debt;
   const methods = getSettings().payment_methods.split(',').map((s) => s.trim());
@@ -395,6 +396,7 @@ function getVisit(id) {
   v.photos = db.prepare('SELECT id,kind,created_at FROM photos WHERE visit_id=? ORDER BY id').all(id);
   v.materials = require('./stock').visitMaterials(id);
   v.warranties = require('./warranty').forVisit(v);
+  if (v.debt > 0 || v.debt_paid_at) { v.debt_history = require('./debts').history(id); v.debt_left = require('./debts').left(v); }
   return v;
 }
 
@@ -405,7 +407,8 @@ function maskVisitMoney(v, user) {
   v = { ...v, cost: null, materials: v.materials ? v.materials.map((m) => ({ ...m, unit_cost: null })) : v.materials };
   if (v.main_staff_id === user.id || v.assistant_id === user.id || (v.items || []).some((i) => i.staff_id === user.id || i.assistant_id === user.id)) return v;
   const out = { ...v };
-  for (const k of ['subtotal', 'surcharge', 'discount', 'total', 'card_paid', 'cash_paid', 'pay2_amount', 'debt', 'tip', 'tip_private', 'main_commission', 'assistant_commission', 'surcharge_main', 'surcharge_assist']) out[k] = null;
+  for (const k of ['subtotal', 'surcharge', 'discount', 'total', 'card_paid', 'cash_paid', 'pay2_amount', 'debt', 'tip', 'tip_private', 'main_commission', 'assistant_commission', 'surcharge_main', 'surcharge_assist', 'debt_left']) out[k] = null;
+  delete out.debt_history;
   if (out.items) out.items = out.items.map((i) => ({ ...i, price: null }));
   out.masked = true;
   return out;
@@ -418,22 +421,26 @@ const PINK = /CHƯA THANH TOÁN/;
 function heldAmount(v, asOf) {
   if (!(v.total > 0)) return 0;
   const pink = !v.payment_method && PINK.test(v.note || '') ? v.cash_paid || 0 : 0;
-  const debt = v.debt > 0 && (!v.debt_paid_at || v.debt_paid_at > asOf) ? v.debt : 0;
+  // Nợ: trả từng phần → phần đã trả đến ngày asOf thôi treo; trả hết trước asOf → không treo
+  const debt = v.debt > 0 && (!v.debt_paid_at || v.debt_paid_at > asOf) ? Math.max(0, v.debt - require('./debts').paid(v.id, asOf)) : 0;
   return Math.min(v.total, pink + debt);
 }
 function salesReport(from, to, user) {
   const visits = db.prepare("SELECT * FROM visits WHERE status='done' AND date BETWEEN ? AND ?").all(from, to);
   // Lượt kỳ trước, khách trả nợ trong kỳ này → cộng phần nợ đó vào kỳ này
-  const late = db.prepare("SELECT * FROM visits WHERE status='done' AND date<? AND debt>0 AND debt_paid_at BETWEEN ? AND ?").all(from, from, to);
+  // (trả từng phần: chỉ cộng số đã trả trong kỳ)
+  const PAID_IN = "(SELECT SUM(p.amount) FROM debt_payments p WHERE p.visit_id=v.id AND p.kind='pay' AND p.date BETWEEN ? AND ?)";
+  const late = db.prepare(`SELECT v.*, ${PAID_IN} paid_in, (SELECT MAX(p.date) FROM debt_payments p WHERE p.visit_id=v.id AND p.kind='pay' AND p.date BETWEEN ? AND ?) paid_last
+    FROM visits v WHERE v.status='done' AND v.date<? AND v.debt>0 AND ${PAID_IN} > 0`).all(from, to, from, to, from, from, to);
   const items = db.prepare(`SELECT vi.*, v.main_staff_id FROM visit_items vi JOIN visits v ON v.id=vi.visit_id
-    WHERE v.status='done' AND (v.date BETWEEN ? AND ? OR (v.date<? AND v.debt>0 AND v.debt_paid_at BETWEEN ? AND ?))`).all(from, to, from, from, to);
+    WHERE v.status='done' AND (v.date BETWEEN ? AND ? OR (v.date<? AND v.debt>0 AND ${PAID_IN} > 0))`).all(from, to, from, from, to);
   const itemVisits = new Set(items.map((i) => i.visit_id));
   const scOf = new Map(); // phụ thu từng dòng
   { const byV = new Map(); for (const i of items) { if (!byV.has(i.visit_id)) byV.set(i.visit_id, []); byV.get(i.visit_id).push(i); }
     for (const v of visits.concat(late)) if (v.surcharge > 0 && byV.has(v.id)) for (const [k, x] of lineSurcharge(v, byV.get(v.id))) scOf.set(k, x); }
   const fOf = new Map();
   for (const v of visits) fOf.set(v.id, v.total > 0 ? 1 - heldAmount(v, to) / v.total : 1);
-  for (const v of late) fOf.set(v.id, v.total > 0 ? Math.min(1, v.debt / v.total) : 0);
+  for (const v of late) fOf.set(v.id, v.total > 0 ? Math.min(1, (v.paid_in || 0) / v.total) : 0);
   const inRange = new Set(visits.map((v) => v.id));
   const cnameH = db.prepare('SELECT name, phone FROM customers WHERE id=?');
   const users = db.prepare('SELECT id, full_name, role, active, level FROM users ORDER BY id').all();
@@ -444,7 +451,7 @@ function salesReport(from, to, user) {
     cards_count: 0, cards_amount: 0, card_commission: 0, total_commission: 0, hold_sales: 0, hold_list: [], late_sales: 0, late_list: [],
   }]));
   const vById = new Map(visits.concat(late).map((v) => [v.id, v]));
-  // Thẻ tri ân 1tr (chi phí cửa hàng): vẫn tính % hoa hồng từng dịch vụ, nhưng KHÔNG tính vào doanh số tổng để xét thưởng/hệ số
+  // Thẻ tri ân 1tr (chi phí cửa hàng): từ 17/12 KHÔNG tính hoa hồng phần trả bằng thẻ tri ân, và KHÔNG tính vào doanh số tổng để xét thưởng/hệ số
   const giftIds = new Set(db.prepare("SELECT id FROM cards WHERE sale_type='gift'").all().map((c) => c.id));
   const worksIds = new Set(db.prepare('SELECT id FROM users WHERE works<>0').all().map((u) => u.id));
   const famIds = new Set(db.prepare('SELECT id FROM customers WHERE owner_family=1').all().map((c) => c.id));
@@ -457,19 +464,21 @@ function salesReport(from, to, user) {
   const mainDid = new Set(items.filter((i) => !i.staff_id || i.staff_id === i.main_staff_id).map((i) => i.visit_id));
   for (const v of visits.concat(late)) {
     const f = fOf.get(v.id), cur = inRange.has(v.id);
+    // Vinh 17/12: hoa hồng CHỈ tính trên tiền thực thu → bỏ phần trả bằng thẻ tri ân (phần khách nợ đã treo qua f)
+    const fc = f * (1 - giftRate(v));
     const m = per.get(v.main_staff_id);
     if (m) {
       if (cur && mainDid.has(v.id)) m.main_count++;
-      m.sales += v.total * f; m.gift_sales += v.total * giftRate(v) * f; m.family_sales += v.total * famRate(v) * f; m.main_commission += (v.main_commission || 0) * f; if (!itemVisits.has(v.id)) m.surcharge_share += (v.surcharge_main || 0) * f;
+      m.sales += v.total * f; m.gift_sales += v.total * giftRate(v) * f; m.family_sales += v.total * famRate(v) * f; m.main_commission += (v.main_commission || 0) * fc; if (!itemVisits.has(v.id)) m.surcharge_share += (v.surcharge_main || 0) * fc;
       if (cur) m.tip += v.tip;
       const c = (cur && f < 1) || !cur ? cnameH.get(v.customer_id) || {} : null;
       if (cur && f < 1) { const amt = Math.round(v.total * (1 - f)); m.hold_sales += amt; m.hold_list.push({ id: v.id, code: v.code, date: v.date, customer_id: v.customer_id, name: c.name, phone: c.phone, amount: amt }); }
-      if (!cur) { const amt = Math.round(v.total * f); m.late_sales += amt; m.late_list.push({ id: v.id, code: v.code, date: v.date, paid_at: v.debt_paid_at, customer_id: v.customer_id, name: c.name, amount: amt }); }
+      if (!cur) { const amt = Math.round(v.total * f); m.late_sales += amt; m.late_list.push({ id: v.id, code: v.code, date: v.date, paid_at: v.paid_last || v.debt_paid_at, customer_id: v.customer_id, name: c.name, amount: amt }); }
     }
     const tp = cur && v.tip_private ? per.get(v.tip_private_to) : null;
     if (tp) tp.tip += v.tip_private;
     const a = per.get(v.assistant_id);
-    if (a) { if (cur) a.assist_count++; a.assist_sales += v.total * f; a.assistant_commission += (v.assistant_commission || 0) * f; if (!itemVisits.has(v.id)) a.surcharge_share += (v.surcharge_assist || 0) * f; }
+    if (a) { if (cur) a.assist_count++; a.assist_sales += v.total * f; a.assistant_commission += (v.assistant_commission || 0) * fc; if (!itemVisits.has(v.id)) a.surcharge_share += (v.surcharge_assist || 0) * fc; }
   }
   const helped = new Set();
   for (const i of items) {
@@ -477,19 +486,20 @@ function salesReport(from, to, user) {
     const m = per.get(i.staff_id || i.main_staff_id);
     if (!m || !v) continue;
     const kf = fOf.get(v.id) ?? 1;
+    const kc = kf * (1 - giftRate(v)); // hệ số hoa hồng: đã trừ phần thẻ tri ân
     const f = v.subtotal > 0 ? Math.max(0, v.total - v.surcharge) / v.subtotal : 0;
     const net = Math.round(i.price * f * kf);
     const sc = scOf.get(i.id);
     if (sc) {
-      const d = per.get(sc.doer); if (d) d.surcharge_share += sc.doer_sc * kf;
-      const hp = sc.helper && per.get(sc.helper); if (hp) hp.surcharge_share += sc.asst_sc * kf;
+      const d = per.get(sc.doer); if (d) d.surcharge_share += sc.doer_sc * kc;
+      const hp = sc.helper && per.get(sc.helper); if (hp) hp.surcharge_share += sc.asst_sc * kc;
     }
     const scFull = sc ? Math.round(sc.full * kf) : 0; // doanh số phần phụ thu của dòng → theo người làm dòng
     const g = m.by_group[i.grp] != null ? i.grp : 'Khác';
     m.by_group[g] += net;
     // Bán sản phẩm: doanh số riêng, KHÔNG tính vào DS dịch vụ / DS tính thưởng (chỉ hưởng % HH sản phẩm)
     if (g === 'Bán sản phẩm') productTotal += net;
-    if (g === 'Bán sản phẩm') { m.prod_net += net; m.prod_excl += net * (giftRate(v) + famRate(v)); m.product_commission += (i.commission || 0) * kf; }
+    if (g === 'Bán sản phẩm') { m.prod_net += net; m.prod_excl += net * (giftRate(v) + famRate(v)); m.product_commission += (i.commission || 0) * kc; }
     const gr = giftRate(v);
     if (gr) giftByGroup[g] = (giftByGroup[g] || 0) + Math.round(net * gr);
     // Dòng do người khác (không phải thợ chính) làm: doanh số + hoa hồng dòng đó chuyển sang người làm
@@ -506,13 +516,13 @@ function salesReport(from, to, user) {
         const e2 = m.hold_list.find((h) => h.id === v.id);
         if (e2) e2.amount += heldLine; else m.hold_list.push({ id: v.id, code: v.code, date: v.date, customer_id: v.customer_id, name: c.name, phone: c.phone, amount: heldLine });
       }
-      m.sales += net + scFull; m.gift_sales += net * gr; m.family_sales += net * fr; m.main_commission += (i.commission || 0) * kf;
+      m.sales += net + scFull; m.gift_sales += net * gr; m.family_sales += net * fr; m.main_commission += (i.commission || 0) * kc;
       if (!helped.has(v.id + ':' + i.staff_id)) { helped.add(v.id + ':' + i.staff_id); if (inRange.has(v.id)) m.main_count++; }
     }
     // Người phụ riêng của dòng
     const la = i.assistant_id > 0 && per.get(i.assistant_id);
     if (la) {
-      la.assist_sales += net; la.assistant_commission += (i.asst_commission || 0) * kf;
+      la.assist_sales += net; la.assistant_commission += (i.asst_commission || 0) * kc;
       if (!helped.has(v.id + ':a' + i.assistant_id)) { helped.add(v.id + ':a' + i.assistant_id); if (i.assistant_id !== v.assistant_id && inRange.has(v.id)) la.assist_count++; }
     }
   }
@@ -560,19 +570,22 @@ function salesReport(from, to, user) {
   }
   for (const c of cards) { const k = c.payment_method || 'Chưa ghi'; summary.by_method[k] = (summary.by_method[k] || 0) + c.price; }
   // Nợ: lượt trong kỳ còn nợ → chưa thu; nợ trả trong kỳ (của lượt bất kỳ ngày nào) → tiền vào ngày trả
-  summary.debt_open = visits.reduce((s, v) => s + (v.debt && !v.debt_paid_at ? v.debt : 0), 0);
+  const D = require('./debts');
+  const leftOf = new Map(visits.filter((v) => v.debt > 0 && !v.debt_paid_at).map((v) => [v.id, D.left(v)]));
+  summary.debt_open = [...leftOf.values()].reduce((s, x) => s + x, 0);
   summary.unpaid += summary.debt_open;
   // Nguồn số "chưa thu": từng lượt (ô hồng trên sổ = cả lượt chưa trả; ghi nợ = phần còn nợ)
   const cname = db.prepare('SELECT name, phone FROM customers WHERE id=?');
-  summary.unpaid_list = visits.filter((v) => (!v.payment_method && /CHƯA THANH TOÁN/.test(v.note || '') && v.cash_paid) || (v.debt && !v.debt_paid_at))
-    .map((v) => { const c = cname.get(v.customer_id) || {}; const pink = !v.payment_method && /CHƯA THANH TOÁN/.test(v.note || '');
+  summary.unpaid_list = visits.filter((v) => (!v.payment_method && /CHƯA THANH TOÁN/.test(v.note || '') && v.cash_paid) || leftOf.get(v.id) > 0)
+    .map((v) => { const c = cname.get(v.customer_id) || {}; const pink = !v.payment_method && /CHƯA THANH TOÁN/.test(v.note || '') && v.cash_paid > 0;
       return { id: v.id, code: v.code, date: v.date, time: v.time, customer_id: v.customer_id, name: c.name, phone: c.phone, total: v.total,
-        amount: (pink ? v.cash_paid : 0) + (v.debt && !v.debt_paid_at ? v.debt : 0), kind: pink ? 'Sổ ghi chưa thanh toán (ô hồng)' : 'Ghi nợ trên app', staff: (per.get(v.main_staff_id) || {}).name }; })
+        amount: (pink ? v.cash_paid : 0) + (leftOf.get(v.id) || 0), paid_part: v.debt > 0 && !v.debt_paid_at ? v.debt - (leftOf.get(v.id) || 0) : 0, kind: pink ? 'Sổ ghi chưa thanh toán (ô hồng)' : 'Ghi nợ trên app', staff: (per.get(v.main_staff_id) || {}).name }; })
     .sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')));
-  const repaid = db.prepare("SELECT debt, debt_paid_method m FROM visits WHERE status='done' AND debt>0 AND debt_paid_at BETWEEN ? AND ?").all(from, to);
-  summary.debt_in = repaid.reduce((s, r) => s + r.debt, 0);
+  const repaid = db.prepare(`SELECT p.amount, p.method m FROM debt_payments p JOIN visits v ON v.id=p.visit_id
+    WHERE v.status='done' AND p.kind='pay' AND p.date BETWEEN ? AND ?`).all(from, to);
+  summary.debt_in = repaid.reduce((s, r) => s + r.amount, 0);
   summary.service_cash += summary.debt_in;
-  for (const r of repaid) { const k = r.m || 'Chưa ghi'; summary.by_method[k] = (summary.by_method[k] || 0) + r.debt; }
+  for (const r of repaid) { const k = r.m || 'Chưa ghi'; summary.by_method[k] = (summary.by_method[k] || 0) + r.amount; }
   summary.money_in = summary.service_cash + summary.card_sales;
   // Tách 3 loại doanh số (chỉ Lãnh đạo xem): dịch vụ làm tại tiệm / bán sản phẩm / bán thẻ
   summary.product_sales = productTotal;

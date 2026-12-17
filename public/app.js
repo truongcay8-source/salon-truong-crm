@@ -660,6 +660,38 @@ const qScore = (text, q) => { const ws = fold(q).trim().split(/\s+/).filter(Bool
   return ws.filter((w) => txt.includes(w) || (w.length >= 4 && toks.some((k) => nearW(w, k) || (k.length > w.length && nearW(w, k.slice(0, w.length)))))).length; };
 const qHit = (text, q) => { const n = fold(q).trim().split(/\s+/).filter(Boolean).length; return !n || qScore(text, q) === n; };
 const payIcon = (m) => (/mặt/i.test(m) ? '💵' : /khoản|ck/i.test(m) ? '🏦' : /thẻ|quẹt|pos/i.test(m) ? '💳' : '💰');
+const payShort = (m) => (/mặt/i.test(m) ? 'TM' : /khoản/i.test(m) ? 'CK' : /thẻ/i.test(m) ? 'Thẻ' : m);
+// Thu nợ (Vinh 17/12): trả hết hoặc 1 phần (gõ số), nhiều lần; Lãnh đạo có thêm "Không phải trả" (bỏ nợ = giảm giá thêm, HH tính lại)
+function debtPay(d, onDone) {
+  const url = d.url || '/pos/debt/' + d.id;
+  openModal('Thu nợ · ' + (d.name || d.code || ''), `<form id="dpf">
+    <div class="stat-line"><span>Hóa đơn ${esc(d.code || '')}${d.date ? ' · ' + dmy(d.date) : ''}</span><b style="color:var(--bad)">Còn nợ ${money(d.left)}</b></div>
+    ${d.paid ? `<div class="small muted">Đã trả trước: ${money(d.paid)}</div>` : ''}
+    <label style="margin-top:8px;display:block">Số tiền khách trả lần này (đ)<input name="amount" inputmode="numeric" value="${Number(d.left).toLocaleString('vi-VN')}"></label>
+    <div class="small muted" id="dpTxt">Trả hết. Gõ số nhỏ hơn nếu khách chỉ trả 1 phần, phần còn lại vẫn treo nợ.</div>
+    <div class="row" style="gap:6px;margin-top:10px;flex-wrap:wrap">${S.settings.payment_methods.slice(0, 3)
+      .map((m) => `<button type="button" class="btn primary" data-dpm="${esc(m)}">${payIcon(m)} ${esc(payShort(m))}</button>`).join('')}</div>
+    ${isOwner() ? `<hr><div class="small muted">Khách <b>không phải trả</b> số tiền trên (bỏ nợ): ghi thành giảm giá, doanh số và hoa hồng thợ tính lại theo số thực thu.</div>
+      <div class="row" style="gap:6px;margin-top:6px"><input name="note" placeholder="Lý do (không bắt buộc)" style="flex:1"><button type="button" class="btn" id="dpW" style="color:var(--bad)">🙅 Không phải trả</button></div>` : ''}
+  </form>`);
+  const f = $('#dpf'), amt = () => Number(f.amount.value.replace(/\D/g, '')) || 0;
+  f.amount.oninput = () => {
+    const n = f.amount.value.replace(/\D/g, ''); f.amount.value = n ? Number(n).toLocaleString('vi-VN') : '';
+    const a = amt();
+    $('#dpTxt').innerHTML = a > d.left ? `<span style="color:var(--bad)">Lớn hơn số còn nợ ${money(d.left)}</span>` : a && a < d.left ? `Trả 1 phần · còn nợ lại <b>${money(d.left - a)}</b>` : 'Trả hết.';
+  };
+  const send = (b, body, msg) => guard(b, async () => {
+    const x = await api(url, { method: 'POST', body: { ...body, amount: amt() || d.left } });
+    closeModal(); toast(msg(x)); if (onDone) onDone(x);
+  });
+  $$('[data-dpm]', f).forEach((b) => (b.onclick = () => send(b, { method: b.dataset.dpm },
+    (x) => `Đã thu ${money(x.amount)} (${b.dataset.dpm})${x.left ? ' · còn nợ ' + money(x.left) : ' · hết nợ'}`)));
+  if ($('#dpW')) $('#dpW').onclick = () => {
+    const a = amt() || d.left;
+    if (!confirm(`Cho khách không phải trả ${money(a)}? Hóa đơn sẽ giảm ${money(a)}, hoa hồng thợ tính lại.`)) return;
+    send($('#dpW'), { waive: true, note: f.note.value }, (x) => `Đã bỏ nợ ${money(x.amount)}${x.left ? ' · còn nợ ' + money(x.left) : ''}`);
+  };
+}
 VIEWS.pos = async (main) => {
   const date = isOwner() && S.params.date ? S.params.date : S.today;
   const r = await api('/pos' + (date !== S.today ? '?date=' + date : ''));
@@ -686,8 +718,8 @@ VIEWS.pos = async (main) => {
     `${isOwner() ? `<div class="card"><div class="row"><input type="date" id="pd" value="${date}" style="width:auto">${date !== S.today ? '<button class="btn sm" id="tdy">Hôm nay</button>' : ''}<span class="small muted">${dmy(date)}</span></div></div>` : ''}
     ${tot}
     ${r.debts && r.debts.length ? `<div class="card"><h3>📝 Khách còn nợ <span class="badge bad">${money(r.debts.reduce((s, d) => s + d.debt, 0))}</span></h3>
-      ${r.debts.map((d) => `<div class="stat-line debt-line"><span><b>${esc(d.name)}</b> <span class="small muted">${dmy(d.date)} · ${esc(d.visit_code)}${d.staff_name ? ' · ' + esc(d.staff_name) : ''}</span></span>
-        <span class="row" style="gap:4px;justify-content:flex-end"><b style="color:var(--bad)">${money(d.debt)}</b>${S.settings.payment_methods.slice(0, 3).map((m) => `<button class="btn sm" data-debt="${d.visit_id}" data-m="${esc(m)}">Thu: ${payIcon(m)} ${esc(m)}</button>`).join('')}</span></div>`).join('')}</div>` : ''}
+      ${r.debts.map((d) => `<div class="stat-line debt-line"><span><b>${esc(d.name)}</b> <span class="small muted">${dmy(d.date)} · ${esc(d.visit_code)}${d.staff_name ? ' · ' + esc(d.staff_name) : ''}${d.debt_total > d.debt ? ' · đã trả ' + money(d.debt_total - d.debt) : ''}</span></span>
+        <span class="row" style="gap:4px;justify-content:flex-end"><b style="color:var(--bad)">${money(d.debt)}</b><button class="btn sm primary" data-debt="${d.visit_id}">💰 Thu nợ</button></span></div>`).join('')}</div>` : ''}
     <div class="card pos-find"><input id="pq" type="search" placeholder="🔍 Tìm khách: tên, SĐT, thợ, dịch vụ…" autocomplete="off">
       <div class="chips" id="pst"><button class="chip on" data-pst="">Tất cả thợ</button>${[...new Set(r.waiting.concat(r.serving, r.unpaid, r.paid).map((a) => a.staff_name).filter(Boolean))].map((n) => `<button class="chip" data-pst="${esc(n)}">${esc(n)}</button>`).join('')}</div>
       <div id="pfind"></div></div>
@@ -737,7 +769,8 @@ VIEWS.pos = async (main) => {
   };
   $('#pq').oninput = applyF;
   if (S.params.q) { $('#pq').value = S.params.q; applyF(); }
-  $$('[data-debt]', main).forEach((b) => (b.onclick = () => guard(b, async () => { const x = await api('/pos/debt/' + b.dataset.debt, { method: 'POST', body: { method: b.dataset.m } }); toast(`Đã thu nợ ${money(x.amount)} (${b.dataset.m})`); reload(); })));
+  $$('[data-debt]', main).forEach((b) => (b.onclick = () => { const d = r.debts.find((x) => String(x.visit_id) === b.dataset.debt);
+    debtPay({ id: d.visit_id, code: d.visit_code, date: d.date, name: d.name, left: d.debt, paid: d.debt_total - d.debt }, reload); }));
   $$('[data-pst]', main).forEach((b) => (b.onclick = () => { pst = b.dataset.pst; $$('[data-pst]', main).forEach((x) => x.classList.toggle('on', x === b)); applyF(); }));
   $$('[data-vw]', main).forEach((b) => (b.onclick = () => guard(b, async () => { if (isOwner()) visitForm(await api('/visits/' + b.dataset.vw), reload); else showReceipt(Number(b.dataset.vw)); })));
   if ($('#pd')) $('#pd').onchange = (e) => e.target.value && go('pos', { date: e.target.value });
@@ -849,7 +882,8 @@ async function showReceipt(id) {
     <hr>${line('Tổng dịch vụ', money(v.total), true)}
     ${v.card_paid ? line(`Trừ thẻ ${esc(v.card_code || '')}`, '−' + money(v.card_paid)) : ''}
     ${line('Khách thanh toán', money(paid), true)}${v.payment_method && paid ? line('Hình thức', esc(v.payment_method)) : ''}
-    ${v.debt ? line(v.debt_paid_at ? `Đã trả nợ ${dmy(v.debt_paid_at)}` : 'CÒN NỢ', money(v.debt), true) : ''}
+    ${v.debt ? line(v.debt_paid_at ? `Đã trả nợ ${dmy(v.debt_paid_at)}` : 'CÒN NỢ', money(v.debt_left != null && !v.debt_paid_at ? v.debt_left : v.debt), true) : ''}
+    ${(v.debt_history || []).map((p) => line(`<span class="small muted">${dmy(p.date)} · ${p.kind === 'waive' ? 'Không phải trả' + (p.note ? ' (' + esc(p.note) + ')' : '') : 'Trả nợ ' + esc(p.method || '')}</span>`, `<span class="small muted">${money(p.amount)}</span>`)).join('')}
     ${v.tip ? line('Tip cho thợ', money(v.tip)) : ''}
     ${v.tip_private ? line('Tip riêng · ' + esc(staffName(v.tip_private_to)), money(v.tip_private)) : ''}
     ${r.card_balance != null ? line(`Số dư thẻ còn lại`, money(r.card_balance), true) : ''}
@@ -1618,8 +1652,6 @@ async function visitForm(v = {}, after) {
     <div><label>Người nhận khách *</label><select name="main_staff_id" required>${staffOptions(v.main_staff_id || (!isMgr() ? S.me.id : null))}</select><input type="hidden" name="assistant_id" value=""></div>
     <div class="full"><label>Dịch vụ – mỗi dòng chọn <b>ai làm chính</b> và <b>ai phụ</b> (hoa hồng tính theo từng dòng)</label><div id="items"></div><div class="small who-did" id="whoDid"></div><div class="row"><div style="flex:1;min-width:200px" id="vSvcS"></div><button type="button" class="btn sm" id="addItem">+ Thêm dòng</button><button type="button" class="btn sm" id="scanItem">📷 Quét SP bán</button></div>
       ${S.materials.length ? `<div class="prd-box"><input id="vPrdQ" placeholder="🛍 Bán sản phẩm: gõ tên / mã (vd: reuzel, sáp, gel…)" autocomplete="off"><div id="vPrdL" class="prd-list hidden"></div></div>` : ''}</div>
-    ${S.materials.some((m) => m.kind === 'service') ? `<div class="full"><label>🧪 Hóa chất đã dùng (ghi để tính giá cốt, trừ kho)</label><div id="used"></div>
-      <div class="row"><button type="button" class="btn sm" id="addUsed">+ Thêm hóa chất</button><button type="button" class="btn sm" id="recipeFill">↻ Lấy theo định mức dịch vụ</button><button type="button" class="btn sm" id="formulaFill">🧪 Tính từ công thức</button></div></div>` : ''}
     <div><label>Phụ thu</label><input type="number" name="surcharge" min="0" step="1000" value="${v.surcharge || ''}"></div>
     <div><label>Giảm giá</label><div class="row" style="gap:6px;flex-wrap:nowrap"><input type="number" name="discount" min="0" step="1000" value="${v.discount || ''}" style="flex:1;min-width:0">
       <input type="number" id="discPct" min="0" max="100" step="1" placeholder="%" title="Giảm theo % tiền dịch vụ" style="width:70px"><span class="muted">%</span></div>
@@ -1630,6 +1662,22 @@ async function visitForm(v = {}, after) {
       <datalist id="reasons"><option value="Khách quen"><option value="Khách giới thiệu"><option value="Khuyến mãi"><option value="Bù lỗi dịch vụ"><option value="Ưu đãi đặc biệt"><option value="Trẻ em dưới 13 tuổi (giảm 50%)"></datalist></div>
     <div id="cardBox" class="full"></div>
     <div class="full"><div class="totals" id="tot"></div></div>
+    <details class="full hairbox" id="hairBox"><summary>💇 Lưu ý khách & thông tin tóc <span class="small muted" id="hairSum">(bấm để mở)</span></summary>
+      <div id="fHint" style="margin-top:6px"></div>
+      <div class="form-grid" style="margin:6px 0 0">
+    <div class="full"><label>Tình trạng tóc trước khi làm</label>${hairChips()}<textarea name="hair_before">${esc(v.hair_before || '')}</textarea></div>
+    <div class="full"><label>Mong muốn của khách</label><input name="wish" value="${esc(v.wish || '')}"></div>
+    <div class="full"><label>Công thức / tỷ lệ pha</label><textarea name="formula" placeholder="VD: 9nb 35ml + 7glca 25ml, oxi 20 (gõ lượng ml/g để app tự tính hóa chất & giá cốt)">${esc(v.formula || '')}</textarea><div id="fCost" class="small"></div></div>
+    <div class="full"><label>Kết quả sau làm</label><input name="result" value="${esc(v.result || '')}"></div>
+    <div><label>Hẹn chăm sóc lại</label><input type="date" name="next_visit_date" value="${v.next_visit_date || ''}"></div>
+    <div><label>Ghi chú</label><input name="note" value="${esc(v.note || '')}"></div>
+    ${!isEdit ? `<div><label>📷 Ảnh trước</label><input type="file" accept="image/*" multiple id="phB"></div><div><label>📷 Ảnh sau</label><input type="file" accept="image/*" multiple id="phA"></div>` : ''}
+    ${S.materials.some((m) => m.kind === 'service') ? `<div class="full"><label>🧪 Hóa chất đã dùng (ghi để tính giá cốt, trừ kho)</label><div id="used"></div>
+      <div class="row"><button type="button" class="btn sm" id="addUsed">+ Thêm hóa chất</button><button type="button" class="btn sm" id="recipeFill">↻ Lấy theo định mức dịch vụ</button><button type="button" class="btn sm" id="formulaFill">🧪 Tính từ công thức</button></div></div>` : ''}
+      </div></details>
+    <details class="full tipbox" ${v.tip || v.tip_private ? 'open' : ''}><summary>💝 Tip <span class="small muted">(khách cho thêm · trả dư tự vào tip chung)</span></summary>
+      <div class="form-grid" style="margin:6px 0 0"><div><label>Tip chung (chia cả nhóm)</label><input type="number" name="tip" min="0" step="1000" value="${v.tip || ''}"></div>
+      <div><label>Tip riêng 1 người</label><div class="row" style="gap:6px;flex-wrap:nowrap"><input type="number" name="tip_private" min="0" step="1000" value="${v.tip_private || ''}" style="flex:1;min-width:0"><select name="tip_private_to" style="flex:1;min-width:0">${staffOptions(v.tip_private_to || null, '— Thợ chính —')}</select></div></div></div></details>
     <div class="full pay-box"><label>Khách trả bằng</label><div class="row pay-quick">${methods.map((m) => `<button type="button" class="btn ${v.payment_method === m ? 'primary' : ''}" data-pm="${esc(m)}">${payIcon(m)} ${esc(m)}</button>`).join('')}
       <button type="button" class="btn sm ghost" id="pay2Tg">${v.pay2_method ? '− Bỏ trả 2 cách' : '+ Trả 2 cách'}</button></div>
       <select name="payment_method" style="display:none"><option value="">—</option>${methods.map((m) => `<option ${v.payment_method === m ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select>
@@ -1638,16 +1686,6 @@ async function visitForm(v = {}, after) {
       <div id="qrBox"></div>
       <div class="pay-give"><label for="paidAct">Khách đưa</label><input type="number" id="paidAct" min="0" step="1000" placeholder="trống = trả đủ"><span class="small" id="paidHint"></span></div>
       <div id="shortBox"></div><input type="hidden" name="debt" value="${v.debt || ''}"></div>
-    <details class="full tipbox" ${v.tip || v.tip_private ? 'open' : ''}><summary>💝 Tip <span class="small muted">(khách cho thêm · trả dư tự vào tip chung)</span></summary>
-      <div class="form-grid" style="margin:6px 0 0"><div><label>Tip chung (chia cả nhóm)</label><input type="number" name="tip" min="0" step="1000" value="${v.tip || ''}"></div>
-      <div><label>Tip riêng 1 người</label><div class="row" style="gap:6px;flex-wrap:nowrap"><input type="number" name="tip_private" min="0" step="1000" value="${v.tip_private || ''}" style="flex:1;min-width:0"><select name="tip_private_to" style="flex:1;min-width:0">${staffOptions(v.tip_private_to || null, '— Thợ chính —')}</select></div></div></div></details>
-    <div class="full"><label>Tình trạng tóc trước khi làm</label>${hairChips()}<textarea name="hair_before">${esc(v.hair_before || '')}</textarea></div>
-    <div class="full"><label>Mong muốn của khách</label><input name="wish" value="${esc(v.wish || '')}"></div>
-    <div class="full"><label>Công thức / tỷ lệ pha</label><div id="fHint"></div><textarea name="formula" placeholder="VD: 9nb 35ml + 7glca 25ml, oxi 20 (gõ lượng ml/g để app tự tính hóa chất & giá cốt)">${esc(v.formula || '')}</textarea><div id="fCost" class="small"></div></div>
-    <div class="full"><label>Kết quả sau làm</label><input name="result" value="${esc(v.result || '')}"></div>
-    <div><label>Hẹn chăm sóc lại</label><input type="date" name="next_visit_date" value="${v.next_visit_date || ''}"></div>
-    <div><label>Ghi chú</label><input name="note" value="${esc(v.note || '')}"></div>
-    ${!isEdit ? `<div><label>📷 Ảnh trước</label><input type="file" accept="image/*" multiple id="phB"></div><div><label>📷 Ảnh sau</label><input type="file" accept="image/*" multiple id="phA"></div>` : ''}
     </div><div class="err"></div><div class="modal-foot">${isEdit && isOwner() ? '<button type="button" class="btn danger" id="delV">Xóa lượt</button><span class="spacer"></span>' : ''}
     <button type="button" class="btn" onclick="closeModal()">Hủy</button><button class="btn primary" id="vfSave">Lưu lượt làm</button></div></form>`, true);
   const f = $('#vf');
@@ -1872,6 +1910,8 @@ async function visitForm(v = {}, after) {
       ${warrantyLines(x.warranties).map((l) => `<div>${esc(l)}</div>`).join('')}<div class="muted">Nếu làm lại do lỗi kỹ thuật: ghi giảm giá với lý do "Bảo hành lượt ${esc(x.code)}"${isOwner() ? ', rồi bấm 🛠 Làm lại BH ở trang Nhắc nhở (thợ chịu giá cốt, trừ lương)' : ''}.</div></div>`).join('');
     const fam = (b.family || []).length ? `<div><span class="muted">👨‍👩‍👧 Người nhà:</span> ${b.family.map((m) => `<a href="#customer?id=${m.id}" target="_blank">${esc(m.name)}</a>${m.relation ? ' (' + esc(m.relation) + ')' : ''}${m.has_formula ? ' 🧪' : ''}`).join(', ')}</div>` : '';
     const lh = b.last_hair ? `<div><span class="muted">Tóc lần trước (${dmy(b.last_hair.date)}):</span> ${esc([b.last_hair.hair_before, b.last_hair.result && 'KQ: ' + b.last_hair.result].filter(Boolean).join(' · '))}</div>` : '';
+    const hs = $('#hairSum');
+    if (hs) hs.innerHTML = [wb && '<b class="warn-t">🛡 đang bảo hành</b>', b.hair_notes && '<b class="warn-t">⚠ có lưu ý tóc</b>', b.formula && '🧪 có công thức'].filter(Boolean).join(' · ') || '(bấm để mở)';
     $('#fHint').innerHTML = wb + (b.formula || b.hair_notes || fam || lh ? `<div class="totals small" style="margin-bottom:6px">${b.staff_name ? `<div>Thợ phụ trách: <b>${esc(b.staff_name)}</b></div>` : ''}
       ${b.hair_notes ? `<div><span class="muted">Lưu ý tóc:</span> ${esc(b.hair_notes)}</div>` : ''}${lh}${fam}
       ${b.formula ? `<div><span class="muted">Công thức khách (${dmy(b.formula_at)}${b.formula_by_name ? ', ' + esc(b.formula_by_name) : ''}):</span><div class="pre">${esc(b.formula)}</div>
@@ -2834,18 +2874,15 @@ VIEWS.sales = async (main) => {
   }
   const showUnpaid = () => {
     const L = s.unpaid_list;
-    openModal(`Chưa thu ${money(s.unpaid)} · ${L.length} lượt`, `<div class="small muted" style="margin-bottom:8px">Khách đã trả: bấm <b>Đã thu</b> đúng hình thức (TM / CK / Thẻ). Bấm tên khách để mở phiếu.</div>
+    openModal(`Chưa thu ${money(s.unpaid)} · ${L.length} lượt`, `<div class="small muted" style="margin-bottom:8px">Khách trả: bấm <b>💰 Thu / bỏ nợ</b> → gõ số tiền (trả hết hoặc 1 phần) rồi chọn TM / CK / Thẻ, hoặc <b>Không phải trả</b>. Bấm tên khách để mở phiếu.</div>
       <div class="table-wrap"><table><thead><tr><th>Ngày</th><th>Khách</th><th>Thợ</th><th class="num">Chưa thu</th><th>Nguồn</th></tr></thead><tbody>
       ${L.map((x) => `<tr><td>${dmy(x.date)} ${esc(x.time || '')}</td><td><a href="#" data-uv="${x.id}">${esc(x.name || x.code)}</a>${x.phone ? `<div class="small muted">${esc(x.phone)}</div>` : ''}</td><td>${esc(x.staff || '')}</td>
         <td class="num"><b>${money(x.amount)}</b>${x.amount !== x.total ? `<div class="small muted">/ ${money(x.total)}</div>` : ''}</td><td class="small">${esc(x.kind)}
-          ${isOwner() ? `<div class="row" style="gap:4px;margin-top:4px;flex-wrap:nowrap" data-upr="${x.id}"><span class="small muted">Đã thu:</span>${S.settings.payment_methods.slice(0, 3).map((m) => `<button class="btn sm" data-upd="${x.id}" data-m="${esc(m)}" title="Khách đã trả: ${esc(m)}">${payIcon(m)} ${esc(/mặt/i.test(m) ? 'TM' : /khoản/i.test(m) ? 'CK' : /thẻ/i.test(m) ? 'Thẻ' : m)}</button>`).join('')}</div>` : ''}</td></tr>`).join('')}
+          ${x.paid_part ? `<div class="small muted">Đã trả ${money(x.paid_part)}</div>` : ''}${isOwner() ? `<div class="row" style="gap:4px;margin-top:4px;flex-wrap:nowrap"><button class="btn sm primary" data-upd="${x.id}">💰 Thu / bỏ nợ</button></div>` : ''}</td></tr>`).join('')}
       <tr><td colspan="3"><b>Tổng</b></td><td class="num"><b>${money(L.reduce((t, x) => t + x.amount, 0))}</b></td><td></td></tr></tbody></table></div>`, true);
     $$('[data-uv]').forEach((a) => (a.onclick = async (e) => { e.preventDefault(); visitForm(await api('/visits/' + a.dataset.uv), () => VIEWS.sales(main)); }));
-    $$('[data-upd]').forEach((b) => (b.onclick = () => guard(b, async () => {
-      await api(`/visits/${b.dataset.upd}/mark-paid`, { method: 'POST', body: { method: b.dataset.m } });
-      const box = $(`[data-upr="${b.dataset.upd}"]`); box.innerHTML = `<span class="badge ok">✓ Đã thu ${esc(b.dataset.m)}</span>`;
-      box.closest('tr').style.opacity = 0.55; toast('Đã ghi khách đã trả: ' + b.dataset.m); VIEWS.sales(main);
-    })));
+    $$('[data-upd]').forEach((b) => (b.onclick = () => { const x = L.find((y) => String(y.id) === b.dataset.upd);
+      debtPay({ id: x.id, code: x.code, date: x.date, name: x.name, left: x.amount, paid: x.paid_part, url: `/visits/${x.id}/mark-paid` }, () => VIEWS.sales(main)); }));
   };
   main.innerHTML = header('Doanh số & hoa hồng', isOwner() ? 'Toàn tiệm' : 'Chỉ hiển thị số liệu của bạn') +
     `<div class="card"><div class="row"><input type="date" id="f" value="${from}" style="width:auto"> → <input type="date" id="t" value="${to}" style="width:auto">
@@ -2902,7 +2939,7 @@ VIEWS.sales = async (main) => {
         <td class="num">${x.other_sales ? `<a href="#" data-sl="${x.user_id}" data-g="Khác">${money(x.other_sales)}</a>` : '–'}</td><td class="num">${money(x.service_sales)}</td><td class="num">${x.gift_sales ? '−' + money(x.gift_sales) : '–'}</td><td class="num">${x.family_sales ? '−' + money(x.family_sales) : '–'}</td><td class="num grp-key"><b>${money(x.bonus_sales)}</b></td>
         <td class="num">${x.product_sales ? `<a href="#" data-sl="${x.user_id}" data-g="Bán sản phẩm">${money(x.product_sales)}</a>` : '–'}</td><td class="num">${x.cards_count ? `${money(x.cards_amount)}<div class="small muted">${x.cards_count} thẻ</div>` : '–'}</td><td class="num">${x.assist_sales ? `${money(x.assist_sales)}<div class="small muted">${x.assist_count} lượt</div>` : '–'}</td>
         <td class="num">${money(x.service_commission)}</td><td class="num">${money(x.assistant_commission)}</td><td class="num">${money(x.card_commission)}</td><td class="num">${money(x.product_commission)}</td><td class="num">${money(x.surcharge_share)}</td><td class="num"><b>${money(x.total_commission)}</b></td><td class="num">${money(x.tip)}</td></tr>`).join('')}</tbody></table></div>
-      <div class="small muted" style="margin-top:8px">Hoa hồng tạm tính theo % từng dịch vụ (Cài đặt › Dịch vụ) và % người phụ, bán thẻ (Cài đặt › Tham số). Phụ thu: cửa hàng giữ ${Math.round((S.settings.surcharge_salon_rate ?? 0.33) * 100)}%, còn lại chia theo từng dòng dịch vụ cho thợ chính / người phụ của dòng đó. Chưa gồm lương cứng, thưởng mốc doanh số. <b>DS tính thưởng</b> = chỉ doanh số DỊCH VỤ tự làm, không tính phần khách trả bằng thẻ tri ân (chi phí cửa hàng) và lượt khách ưu đãi đặc biệt. <b>Bán sản phẩm, bán thẻ, làm phụ là doanh số riêng</b>: chỉ hưởng % hoa hồng của từng loại, KHÔNG cộng vào DS tính thưởng. Tip được chia chung ở trang <a href="#tips">Chia tip</a>.</div></div>
+      <div class="small muted" style="margin-top:8px">Hoa hồng tạm tính theo % từng dịch vụ (Cài đặt › Dịch vụ) và % người phụ, bán thẻ (Cài đặt › Tham số). <b>Hoa hồng chỉ tính trên tiền thực thu</b>: không tính phần khách trả bằng thẻ tri ân, phần khách còn nợ chờ trả xong mới tính. Phụ thu: cửa hàng giữ ${Math.round((S.settings.surcharge_salon_rate ?? 0.33) * 100)}%, còn lại chia theo từng dòng dịch vụ cho thợ chính / người phụ của dòng đó. Chưa gồm lương cứng, thưởng mốc doanh số. <b>DS tính thưởng</b> = chỉ doanh số DỊCH VỤ tự làm, không tính phần khách trả bằng thẻ tri ân (chi phí cửa hàng) và lượt khách ưu đãi đặc biệt. <b>Bán sản phẩm, bán thẻ, làm phụ là doanh số riêng</b>: chỉ hưởng % hoa hồng của từng loại, KHÔNG cộng vào DS tính thưởng. Tip được chia chung ở trang <a href="#tips">Chia tip</a>.</div></div>
     ${staffCustomerCard(sc)}`;
   const set = (a, b) => go('sales', { from: a, to: b });
   $$('[data-sl]', main).forEach((a) => (a.onclick = (e) => { e.preventDefault(); salesLines(from, to, Number(a.dataset.sl), a.dataset.g, () => VIEWS.sales(main)); }));
@@ -3299,6 +3336,7 @@ function showImport(r, sel) {
           ${(s.materials_matched || []).length ? `<details class="small"><summary>🔗 ${s.materials_matched.length} tên trong file khớp với hàng đã có (không tạo trùng)</summary>${s.materials_matched.map((x) => `<div>${esc(x)}</div>`).join('')}</details>` : ''}
           ${(s.purchases_new || []).length ? `<details class="small"><summary>➕ ${s.purchases_new.length} dòng nhập mới</summary>${s.purchases_new.map((x) => `<div>${esc(x)}</div>`).join('')}</details>` : ''}
           ${(s.purchases_changed || []).length ? `<details class="small" open><summary>✏️ ${s.purchases_changed.length} dòng sửa theo file</summary>${s.purchases_changed.map((x) => `<div>${esc(x)}</div>`).join('')}</details>` : ''}
+          ${(s.prices_set || []).length ? `<details class="small" open><summary>🏷 ${s.prices_set.length} giá bán lẻ cập nhật theo cột “Giá bán cho khách”</summary>${s.prices_set.map((x) => `<div>${esc(x)}</div>`).join('')}</details>` : ''}
           ${(s.skipped_list || []).length ? `<details class="small"><summary>⏭ ${s.skipped_list.length} dòng bỏ qua vì đã nhập</summary>${s.skipped_list.map((x) => `<div>${esc(x)}</div>`).join('')}</details>` : ''}
           <div class="stat-line"><span class="muted">Vật tư vận hành (Loại 2) không đưa vào kho</span><b>${s.purchases_skipped_ops}</b></div>` : ''}
         ${s.staff_created.length ? `<div class="small">Nhân viên lạ được tạo (không đăng nhập được): ${s.staff_created.map(esc).join(', ')}</div>` : ''}
