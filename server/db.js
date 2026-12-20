@@ -443,6 +443,8 @@ db.prepare("UPDATE visits SET discount_reason='Ưu đãi đặc biệt – giả
   if (!db.prepare('PRAGMA table_info(visits)').all().some((c) => c.name === 'line_disc')) db.exec('ALTER TABLE visits ADD COLUMN line_disc INTEGER NOT NULL DEFAULT 0');
   // Vinh 17/12: người nhà trả chung – hóa đơn chờ trả chung (tạm ghi nợ cả hóa đơn, thu 1 lần ở Thu ngân)
   if (!db.prepare('PRAGMA table_info(visits)').all().some((c) => c.name === 'group_pay')) db.exec('ALTER TABLE visits ADD COLUMN group_pay INTEGER NOT NULL DEFAULT 0');
+  // Vinh 20/12: khách mượn tiền mặt của tiệm rồi chuyển khoản gộp khi thanh toán (đổi tiền) – KHÔNG phải doanh thu
+  if (!db.prepare('PRAGMA table_info(visits)').all().some((c) => c.name === 'cash_lent')) db.exec('ALTER TABLE visits ADD COLUMN cash_lent INTEGER NOT NULL DEFAULT 0');
 }
 module.exports = {
   diffObj, db, DATA_DIR, getSettings, num, audit, nextCode, GROUPS, GIFT_CARD };

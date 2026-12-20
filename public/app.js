@@ -737,7 +737,7 @@ VIEWS.pos = async (main) => {
     <div class="small muted pos-s">${kind === 'waiting' ? late(a) + ' ' : ''}${esc(a.service || '')}${a.service ? ' · ' : ''}${who(a)}</div>
     ${kind === 'waiting' ? `<div class="row"><button class="btn sm" data-in="${a.id}" title="Khách đã đến tiệm">✓ Đến</button><button class="btn sm primary" data-pay="${a.id}">💰 Thanh toán</button></div>` : ''}
     ${kind === 'serving' ? `<div class="row"><button class="btn primary" data-pay="${a.id}">💰 Thanh toán</button><button class="btn sm" data-out="${a.id}" title="Bấm nhầm">↶</button></div>` : ''}
-    ${kind === 'unpaid' && a.group_pay ? `<div class="row"><span class="badge warn">👨‍👩‍👧 Chờ trả chung</span>${a.visit_total != null ? `<b>${money(a.visit_total)}</b>` : ''}<button class="btn sm primary" data-gpay="1">💰 Thu chung</button></div>` : ''}
+    ${kind === 'unpaid' && a.group_pay ? `<div class="row"><span class="badge warn">⏸ Chờ thanh toán</span>${a.visit_total != null ? `<b>${money(a.visit_total)}</b>` : ''}<button class="btn sm primary" data-vpend="${a.visit_id}">💰 Thanh toán</button><button class="btn sm" data-gpay="1" title="Trả chung với người nhà">👨‍👩‍👧</button></div>` : ''}
     ${kind === 'unpaid' && !a.group_pay ? `<div class="row"><span class="badge bad">Chưa trả</span>${a.visit_total != null ? `<b>${money(a.visit_total)}</b>` : ''}<button class="btn sm" data-vw="${a.visit_id}">Xem</button></div>` : ''}
     ${kind === 'paid' ? `<div class="row"><span class="badge ok">✓ ${esc(a.payment_method || 'Đã thu')}</span>${a.visit_total != null ? `<b>${money(a.visit_total)}</b>` : ''}<button class="btn sm" data-vw="${a.visit_id}">${isOwner() ? 'Xem / sửa' : 'Hóa đơn'}</button></div>` : ''}
   </div>`;
@@ -745,7 +745,7 @@ VIEWS.pos = async (main) => {
   const C = r.cash, T = r.totals;
   const tot = T ? `<div class="card"><h3>💰 Tổng tiền ${dmy(date)} <span class="small muted">(chỉ bạn thấy)</span></h3><div class="grid kpis" style="margin:0">
       <div class="kpi"><div class="l">Doanh số (${T.visits} lượt)</div><div class="v">${money(T.sales)}</div><div class="s">${T.paid_by_card ? 'trừ thẻ ' + money(T.paid_by_card) + (T.paid_by_gift ? ' (tri ân ' + money(T.paid_by_gift) + ')' : '') : ''}</div></div>
-      <div class="kpi"><div class="l">Tiền thực thu</div><div class="v">${money(T.money_in)}</div><div class="s">${Object.entries(T.by_method).filter(([, v]) => v).map(([k, v]) => esc(k) + ' ' + money(v)).join(' · ')}</div></div>
+      <div class="kpi"><div class="l">Tiền thực thu</div><div class="v">${money(T.money_in)}</div><div class="s">${Object.entries(T.by_method).filter(([, v]) => v).map(([k, v]) => esc(k) + ' ' + money(v)).join(' · ')}${T.cash_lent ? `<br>🔁 Đổi tiền: CK/thẻ nhận thêm ${money(T.cash_lent)}, két đưa khách ${money(T.cash_lent)} (không tính doanh thu)` : ''}</div></div>
       <div class="kpi"><div class="l">Bán thẻ</div><div class="v">${money(T.card_sales)}</div><div class="s">tip ${money(T.tips)}</div></div>
       ${T.unpaid ? `<div class="kpi"><div class="l">Khách chưa trả</div><div class="v" style="color:var(--bad,#c0392b)">${money(T.unpaid)}</div></div>` : ''}</div></div>` : '';
   // Nợ gộp theo khách: khách nợ nhiều lần → 1 dòng, tổng phải thu
@@ -756,7 +756,7 @@ VIEWS.pos = async (main) => {
     g.list.push(d); g.left += d.debt;
   }
   main.innerHTML = header('🧾 Thu ngân', 'Ai cũng làm thu ngân được: khách đến bấm ✓, làm xong bấm 💰 Thanh toán. Sửa hóa đơn đã lưu vẫn chỉ Lãnh đạo.',
-    `<button class="btn primary" id="walk">💰 Khách vãng lai</button><button class="btn${r.group_pending ? ' primary' : ''}" id="gpay" title="Người nhà / người đi cùng trả 1 lần">👨‍👩‍👧 Thanh toán chung${r.group_pending ? ` (${r.group_pending})` : ''}</button><button class="btn" id="spend">− Chi tiền</button><button class="btn" id="close">🔒 Kết ca</button>`) +
+    `<button class="btn primary" id="walk">💰 Khách vãng lai</button><button class="btn${r.group_pending ? ' primary' : ''}" id="gpay" title="Người nhà / người đi cùng trả 1 lần">👨‍👩‍👧 Thanh toán chung${r.group_pending ? ` (${r.group_pending})` : ''}</button><button class="btn" id="spend">− Chi tiền</button><button class="btn" id="swap" title="Khách chuyển khoản / quẹt thẻ để lấy tiền mặt">🔁 Đổi tiền</button><button class="btn" id="close">🔒 Kết ca</button>`) +
     `${isOwner() ? `<div class="card"><div class="row"><input type="date" id="pd" value="${date}" style="width:auto">${date !== S.today ? '<button class="btn sm" id="tdy">Hôm nay</button>' : ''}<span class="small muted">${dmy(date)}</span></div></div>` : ''}
     ${tot}
     ${debtGroups.length ? `<div class="card"><h3>📝 Khách còn nợ <span class="badge bad">${money(r.debts.reduce((s, d) => s + d.debt, 0))}</span> <span class="small muted">${debtGroups.length} khách</span></h3>
@@ -768,8 +768,8 @@ VIEWS.pos = async (main) => {
       <div id="pfind"></div></div>
     <div class="pos-board">
       ${col('⏳ Chờ đến', r.waiting, 'waiting', 'Không còn lịch chờ')}
-      ${col('✂️ Đang phục vụ', r.serving, 'serving', 'Chưa có khách trong tiệm')}
-      <div class="pos-col"><h3>✅ Đã thu <span class="badge">${r.paid.length}</span></h3>${r.unpaid.map((a) => card(a, 'unpaid')).join('')}${r.paid.slice().reverse().map((a) => card(a, 'paid')).join('') || (r.unpaid.length ? '' : '<div class="small muted">Chưa thu lượt nào</div>')}</div>
+      <div class="pos-col"><h3>✂️ Đang phục vụ <span class="badge">${r.serving.length + r.unpaid.filter((a) => a.group_pay).length}</span></h3>${r.unpaid.filter((a) => a.group_pay).map((a) => card(a, 'unpaid')).join('')}${r.serving.map((a) => card(a, 'serving')).join('') || (r.unpaid.some((a) => a.group_pay) ? '' : '<div class="small muted">Chưa có khách trong tiệm</div>')}</div>
+      <div class="pos-col"><h3>✅ Đã thu <span class="badge">${r.paid.length}</span></h3>${r.unpaid.filter((a) => !a.group_pay).map((a) => card(a, 'unpaid')).join('')}${r.paid.slice().reverse().map((a) => card(a, 'paid')).join('') || (r.unpaid.some((a) => !a.group_pay) ? '' : '<div class="small muted">Chưa thu lượt nào</div>')}</div>
     </div>
     ${isOwner() && C ? `<div class="card"><h3>💵 Tiền mặt trong két ${dmy(date)} (chỉ bạn thấy)</h3>
       <div class="stat-line"><span>Quỹ có sẵn đầu ngày${C.topup ? ' + nạp thêm' : ''}${C.float < C.target ? ` <span class="small warn-t">(hôm trước để lại thiếu ${money(C.target - C.float)})</span>` : ''}</span><b>${money(C.float + C.topup)}</b></div>
@@ -778,6 +778,7 @@ VIEWS.pos = async (main) => {
       ${C.cards ? `<div class="stat-line"><span>+ Bán thẻ tiền mặt</span><b>${money(C.cards)}</b></div>` : ''}
       ${C.debts ? `<div class="stat-line"><span>+ Thu nợ tiền mặt</span><b>${money(C.debts)}</b></div>` : ''}
       <div class="stat-line"><span>− Chi lấy từ két${C.spent_rows.length ? ` <span class="small muted">${C.spent_rows.map((x) => esc(x.note || '') + ' ' + money(x.amount) + (x.by_name ? ' (' + esc(x.by_name) + ')' : '') + (x.status === 'pending' ? ' ⏳' : '')).join(' · ')}</span>` : ''}</span><b>${money(C.spent + C.reimb)}</b></div>
+      ${C.lent ? `<div class="stat-line"><span>− Đưa khách tiền mặt, khách đã CK lại (đổi tiền / mượn)${C.swap_rows.length ? ` <span class="small muted">${C.swap_rows.map((x) => esc(x.note || x.method) + ' ' + money(x.amount) + ` <a href="#" data-swdel="${x.id}" title="Xóa ghi nhầm">✕</a>`).join(' · ')}</span>` : ''}</span><b>${money(C.lent)}</b></div>` : ''}
       <div class="stat-line"><span><b>Máy tính phải có</b></span><b>${money(C.total)}</b></div>
       <div class="stat-line"><span>→ Để lại quỹ cho hôm sau</span><b>${money(C.keep)}</b></div>${C.short ? `<div class="small warn-t">Tiền mặt hôm nay chưa đủ ${money(C.target)} → quỹ hôm sau thiếu ${money(C.short)}, bấm Nạp quỹ nếu muốn bù.</div>` : ''}
       <div class="stat-line"><span><b>→ Nộp anh</b></span><b>${money(C.handover)}</b></div>
@@ -819,10 +820,20 @@ VIEWS.pos = async (main) => {
     debtPay(g.list.length > 1 ? { name: g.name, left: g.left, list: g.list, url: '/pos/debt-customer/' + g.customer_id }
       : { id: d.visit_id, code: d.visit_code, date: d.date, name: d.name, left: d.debt, paid: d.debt_total - d.debt }, reload); }));
   $$('[data-pst]', main).forEach((b) => (b.onclick = () => { pst = b.dataset.pst; $$('[data-pst]', main).forEach((x) => x.classList.toggle('on', x === b)); applyF(); }));
+  $$('[data-vpend]', main).forEach((b) => (b.onclick = () => guard(b, async () => visitForm(await api('/visits/' + b.dataset.vpend), reload))));
   $$('[data-vw]', main).forEach((b) => (b.onclick = () => guard(b, async () => { if (isOwner()) visitForm(await api('/visits/' + b.dataset.vw), reload); else showReceipt(Number(b.dataset.vw)); })));
   if ($('#pd')) $('#pd').onchange = (e) => e.target.value && go('pos', { date: e.target.value });
   if ($('#tdy')) $('#tdy').onclick = () => go('pos', {});
   $('#spend').onclick = () => guard($('#spend'), async () => { const ex = await api('/expenses'); expenseForm('out', ex, reload); });
+  $('#swap').onclick = () => {
+    const ms = S.settings.payment_methods.filter((m) => !/mặt/i.test(m));
+    openModal('🔁 Khách chuyển khoản lấy tiền mặt', `<form id="swf"><div class="small muted">Khách chuyển khoản (hoặc quẹt thẻ) cho tiệm, tiệm đưa lại đúng số đó bằng tiền mặt. <b>Không tính doanh thu, không phải chi phí</b>: két tiền mặt giảm, tiền CK tăng. Khách mượn tiền mặt rồi trả gộp khi thanh toán thì ghi ở phiếu thu (🔁 Khách mượn tiền mặt).</div>
+      <label style="margin-top:8px;display:block">Số tiền mặt đưa khách (đ)<input name="amount" inputmode="numeric" required></label>
+      <label>Ghi chú<input name="note" placeholder="Tên khách…"></label>
+      <div class="err"></div><div class="row" style="gap:6px;margin-top:10px">${ms.map((m) => `<button type="button" class="btn primary" data-swm="${esc(m)}">${payIcon(m)} Khách ${esc(payShort(m))}</button>`).join('')}</div></form>`);
+    $$('[data-swm]').forEach((b) => (b.onclick = () => guard(b, async () => { await api('/pos/swap', { method: 'POST', body: { ...formData($('#swf')), method: b.dataset.swm } }); closeModal(); toast('Đã ghi đổi tiền'); reload(); })));
+  };
+  $$('[data-swdel]', main).forEach((b) => (b.onclick = () => { if (!confirm('Xóa lần đổi tiền này?')) return; guard(b, async () => { await api('/pos/swap/' + b.dataset.swdel, { method: 'DELETE' }); reload(); }); }));
   $('#close').onclick = () => {
     openModal('🔒 Kết ca – đếm tiền mặt', `<form id="cf"><div class="small muted">Đếm <b>TOÀN BỘ tiền mặt trong két</b> (kể cả tiền quỹ có sẵn đầu ngày). Không tính tip riêng đã đưa thợ. Đã lấy tiền mua đồ mà chưa ghi thì bấm <b>− Chi tiền</b> trước rồi mới kết ca.</div>
       <div class="form-grid" style="margin-top:10px"><label>Số tiền mặt đếm được (đ)<input name="counted" inputmode="numeric" required placeholder="VD 2.350.000"></label>
@@ -852,7 +863,7 @@ async function checkout(a, after) {
     c = await api(`/appointments/${a.id}/customer`, { method: 'POST' });
     toast(c.created ? `Đã tạo hồ sơ khách ${c.code} – ${c.name}` : `Nhận khách cũ ${c.code} – ${c.name} (trùng SĐT)`);
   }
-  visitForm({ customer_id: c.id, customer: c, main_staff_id: a.staff_id, assistant_id: a.assistant_id || null, appointment_id: a.id, service: a.service, date: a.date, time: a.time }, after);
+  visitForm({ customer_id: c.id, customer: c, main_staff_id: a.staff_id, assistant_id: a.assistant_id || null, appointment_id: a.id, service: a.service, date: a.date, time: a.time, openGroup: a.openGroup }, after);
 }
 function bindApptList(root, reload, rows) {
   $$('[data-ast]', root).forEach((b) => (b.onclick = () => guard(b, async () => { await api(`/appointments/${b.dataset.id}/status`, { method: 'POST', body: { status: b.dataset.ast } }); reload(); })));
@@ -1752,7 +1763,7 @@ function visitNotesForm(v, after) {
 }
 async function visitForm(v = {}, after) {
   const isEdit = !!v.id;
-  if (isEdit && !isOwner()) return visitNotesForm(v, after);
+  if (isEdit && !isOwner() && !v.pending) return visitNotesForm(v, after);
   const methods = S.settings.payment_methods;
   const svcOpts = (sel) => `<option value="">— Dịch vụ —</option>` + S.groups.map((g) => `<optgroup label="${esc(g)}">${S.services.filter((s) => s.grp === g && (s.active || s.id === sel))
     .map((s) => `<option value="${s.id}" data-price="${s.price}" ${s.id === sel ? 'selected' : ''}>${esc(s.name)}${s.price ? ' · ' + (s.price / 1000) + 'k' : ''}</option>`).join('')}</optgroup>`).join('')
@@ -1822,10 +1833,13 @@ async function visitForm(v = {}, after) {
         <input type="number" name="pay2_amount" min="0" step="1000" placeholder="số tiền" value="${v.pay2_amount || ''}" style="width:130px"><span class="small muted" id="pay2Txt"></span></div>
       <div id="qrBox"></div>
       <div class="pay-give"><label for="paidAct">Khách đưa</label><input type="number" id="paidAct" min="0" step="1000" placeholder="trống = trả đủ"><span class="small" id="paidHint"></span></div>
-      <div id="shortBox"></div><input type="hidden" name="debt" value="${v.debt || ''}"><input type="hidden" name="group_pay" value="${v.group_pay ? 1 : ''}">
+      <div id="shortBox"></div>
+      <div style="margin-top:6px"><button type="button" class="btn sm ghost" id="lendTg" ${v.cash_lent ? 'style="display:none"' : ''}>🔁 Khách mượn tiền mặt</button>
+        <div id="lendBox" class="row" style="gap:6px;flex-wrap:wrap;${v.cash_lent ? '' : 'display:none'}"><label style="margin:0">🔁 Khách mượn tiền mặt của tiệm</label><input type="number" name="cash_lent" min="0" step="1000" value="${v.cash_lent || ''}" style="width:130px"><span class="small" id="lendHint"></span></div></div>
+      <input type="hidden" name="debt" value="${v.debt || ''}"><input type="hidden" name="group_pay" value="${v.group_pay ? 1 : ''}">
       ${!v.debt_paid_at && !(v.debt_history || []).length ? `<div style="margin-top:8px"><button type="button" class="btn" id="gpBtn">👨‍👩‍👧 Thanh toán chung</button><div id="gpBox"></div></div>` : ''}</div>
     </div><div class="err"></div><div class="modal-foot">${isEdit && isOwner() ? '<button type="button" class="btn danger" id="delV">Xóa lượt</button><span class="spacer"></span>' : ''}
-    <button type="button" class="btn" onclick="closeModal()">Hủy</button><button class="btn primary" id="vfSave">Lưu lượt làm</button></div></form>`, true);
+    <button type="button" class="btn" onclick="closeModal()">Hủy</button>${!v.debt_paid_at && !(v.debt_history || []).length ? '<button type="button" class="btn" id="vfHold" title="Chưa thu tiền, để đó thanh toán sau">⏸ Lưu tạm</button>' : ''}<button class="btn primary" id="vfSave">${v.pending ? '💰 Thanh toán' : 'Lưu lượt làm'}</button></div></form>`, true);
   const f = $('#vf');
   let cards = [];
   // Khách trả dư so với số phải trả → phần dư tự vào TIP CHUNG (chia đều người đi làm hôm đó)
@@ -2182,7 +2196,7 @@ async function visitForm(v = {}, after) {
   renderItems();
   if (!isEdit && !used.length) autoRecipe(); else renderUsed();
   loadCards(custSel && custSel.id);
-  let groupAfter = null;
+  let groupAfter = null, chainNext = null, holdOnly = false;
   f.onsubmit = (e) => {
     e.preventDefault();
     guard($('#vfSave'), async () => {
@@ -2206,14 +2220,23 @@ async function visitForm(v = {}, after) {
       if (groupAfter) {
         // Thu chung ngay: phiếu này + những người đã tick
         try {
-          const r = await api('/pos/group-pay', { method: 'POST', body: { visit_ids: [saved.id, ...groupAfter.ids], method: groupAfter.method, given: groupAfter.given, tip: groupAfter.tip } });
+          const r = await api('/pos/group-pay', { method: 'POST', body: { visit_ids: [saved.id, ...groupAfter.ids], method: groupAfter.method, given: groupAfter.given, tip: groupAfter.tip, lent: groupAfter.lent } });
           toast(`Đã thu chung ${money(r.total)} (${groupAfter.method}) cho ${r.visits.length} người${r.tip ? ' · tip ' + money(r.tip) : ''}`); (after || route)();
         } catch (er) { toast('Đã lưu phiếu (chờ trả chung) nhưng chưa thu được: ' + er.message + '. Thu ở Thu ngân › 👨‍👩‍👧 Thanh toán chung'); }
-      } else if (f.group_pay.value) toast('Đã lưu, chờ người nhà trả chung');
+      } else if (chainNext) {
+        const n = chainNext; chainNext = null;
+        toast('Đã lưu phiếu, chờ trả chung – ghi tiếp người đi cùng');
+        if (n.appt) await checkout({ ...n.appt, openGroup: true }, after);
+        else visitForm({ ...n, openGroup: true }, after);
+      } else if (f.group_pay.value) toast(holdOnly ? '⏸ Đã lưu tạm – chưa thu tiền, thanh toán sau ở Thu ngân' : 'Đã lưu, chờ người nhà trả chung');
       else if (!isEdit) showReceipt(saved.id);
     });
   };
   // Thanh toán chung: chỉ mở khi bấm. Gợi ý khách hôm nay (đã có phiếu chờ / còn nợ, có lịch chưa lập phiếu) + tìm khách để trả hộ
+  // Khách mượn tiền mặt rồi chuyển khoản gộp: tiền CK = phải trả + số mượn; két đưa khách số mượn (không phải doanh thu)
+  const lendSync = () => { const x = Number(f.cash_lent.value) || 0; $('#lendHint').innerHTML = x ? `Khách chuyển khoản <b>${money(due - debtNow() + x)}</b> · đưa khách <b>${money(x)}</b> tiền mặt. Không tính doanh thu.` : ''; };
+  $('#lendTg').onclick = () => { $('#lendTg').style.display = 'none'; $('#lendBox').style.display = ''; f.cash_lent.focus(); };
+  f.cash_lent.addEventListener('input', lendSync);
   const gpb = $('#gpBtn');
   if (gpb) gpb.onclick = async () => {
     const box = $('#gpBox');
@@ -2230,11 +2253,12 @@ async function visitForm(v = {}, after) {
       const sel = inv.filter((x) => picked.has(x.id)).reduce((s, x) => s + x.left, 0);
       box.innerHTML = `<div class="card" style="margin:8px 0 0;padding:10px">
         ${inv.length ? `<div class="small"><b>Trả cùng cho:</b></div>${inv.map(row).join('')}` : ''}
-        ${ppl.length ? `<div class="small muted" style="margin-top:6px">Có lịch hôm nay, chưa lập phiếu (lập phiếu người đó, bấm 👨‍👩‍👧 → ⏳ Để người nhà trả):</div>
-          ${ppl.map((p) => `<div class="small">• ${esc(p.time || '')} ${esc(p.name || '')}${p.relation ? ' (' + esc(p.relation) + ')' : ''} · ${esc(p.service || '')} · ${esc(p.staff_name || '')}</div>`).join('')}` : ''}
+        ${ppl.length ? `<div class="small muted" style="margin-top:6px">Có lịch hôm nay, chưa lập phiếu – bấm 📝 để ghi thợ + dịch vụ của người đó (phiếu này giữ lại chờ trả chung):</div>
+          ${ppl.map((p) => `<div class="stat-line small"><span>${esc(p.time || '')} <b>${esc(p.name || '')}</b>${p.relation ? ' (' + esc(p.relation) + ')' : ''} · ${esc(p.service || '')} · ${esc(p.staff_name || '')}</span><button type="button" class="btn sm" data-gpap="${p.id}">📝 Lập phiếu</button></div>`).join('')}` : ''}
         <input id="gpQ" placeholder="🔍 Trả hộ khách khác: gõ tên / SĐT…" autocomplete="off" style="margin-top:6px"><div id="gpR"></div>
         <div class="stat-line" style="margin-top:6px"><span>Phiếu này <b>${money(due)}</b>${sel ? ' + người khác <b>' + money(sel) + '</b>' : ''}</span><b style="font-size:18px">Tổng ${money(due + sel)}</b></div>
-        <div class="form-grid" style="margin:4px 0 0"><div><label>Khách đưa <span class="small muted">(trống = đủ, dư → tip)</span></label><input type="number" id="gpGiven" min="0" step="1000"></div><div><label>Tip chung thêm</label><input type="number" id="gpTip" min="0" step="1000"></div></div>
+        <div class="form-grid" style="margin:4px 0 0"><div><label>Khách đưa <span class="small muted">(trống = đủ, dư → tip)</span></label><input type="number" id="gpGiven" min="0" step="1000"></div><div><label>Tip chung thêm</label><input type="number" id="gpTip" min="0" step="1000"></div>
+          <div><label>🔁 Khách mượn tiền mặt</label><input type="number" id="gpLent" min="0" step="1000" placeholder="CK gộp cả số mượn"></div></div>
         <div class="row" style="gap:6px;margin-top:8px;flex-wrap:wrap">${S.settings.payment_methods.slice(0, 3).map((m) => `<button type="button" class="btn primary" data-gpm="${esc(m)}">${payIcon(m)} Thu chung ${esc(payShort(m))}</button>`).join('')}
           <button type="button" class="btn" id="gpLater">⏳ Để người nhà trả</button></div></div>`;
       $$('[data-gpi]', box).forEach((c) => (c.onchange = () => { c.checked ? picked.add(Number(c.dataset.gpi)) : picked.delete(Number(c.dataset.gpi)); draw(); }));
@@ -2245,16 +2269,25 @@ async function visitForm(v = {}, after) {
         $('#gpR').innerHTML = cs.map((c) => `<button type="button" class="btn sm" data-gpc="${c.id}" style="margin:4px 4px 0 0">${esc(c.name)}${c.phone ? ' · ' + esc(c.phone.slice(-4)) : ''}</button>`).join('') || '<div class="small muted">Không thấy khách</div>';
         $$('[data-gpc]', box).forEach((b) => (b.onclick = async () => {
           const list = (await api('/pos/group-pay/customer/' + b.dataset.gpc)).filter((x) => x.id !== v.id);
-          if (!list.length) return toast('Khách này không có hóa đơn nào chưa trả. Lập phiếu cho khách đó trước, bấm 👨‍👩‍👧 → ⏳ Để người nhà trả');
+          if (!list.length) { if (confirm('Khách này chưa có phiếu hôm nay. Lập phiếu (thợ + dịch vụ) cho khách này để trả chung?')) chainTo({ customer_id: Number(b.dataset.gpc), customer: cs.find((c) => c.id === Number(b.dataset.gpc)), date: S.today }); return; }
           for (const x of list) { if (!inv.some((y) => y.id === x.id)) inv.push(x); picked.add(x.id); }
           draw();
         }));
       }, 250); };
-      $$('[data-gpm]', box).forEach((b) => (b.onclick = () => { f.group_pay.value = 1; groupAfter = { ids: [...picked], method: b.dataset.gpm, given: $('#gpGiven').value, tip: $('#gpTip').value }; f.requestSubmit(); }));
+      $$('[data-gpm]', box).forEach((b) => (b.onclick = () => { f.group_pay.value = 1; groupAfter = { ids: [...picked], method: b.dataset.gpm, given: $('#gpGiven').value, tip: $('#gpTip').value, lent: $('#gpLent').value }; f.requestSubmit(); }));
+      // Lập phiếu người tiếp theo: lưu phiếu này (chờ trả chung) rồi mở phiếu người kia, khung Thanh toán chung mở sẵn
+      const chainTo = (next) => { f.group_pay.value = 1; groupAfter = null; chainNext = next; f.requestSubmit(); };
+      $$('[data-gpap]', box).forEach((b) => (b.onclick = () => { const p = data.people.find((x) => x.id === Number(b.dataset.gpap)); chainTo({ appt: p }); }));
       $('#gpLater').onclick = () => { f.group_pay.value = 1; groupAfter = null; f.requestSubmit(); };
     };
     draw();
   };
+  if (v.openGroup && gpb) setTimeout(() => gpb.click(), 300);
+  const hold = $('#vfHold');
+  if (hold) hold.onclick = () => { f.group_pay.value = 1; groupAfter = null; holdOnly = true; f.requestSubmit(); };
+  // Mở lại phiếu lưu tạm: bỏ số "nợ tạm", chọn hình thức → thanh toán bình thường
+  if (v.group_pay && f.debt) { f.debt.value = ''; calc(); }
+  if (v.group_pay) $('#vfSave').addEventListener('click', () => { if (!f.payment_method.value) holdOnly = true; });
   const del = $('#delV');
   if (del) del.onclick = async () => {
     const reason = prompt('Lý do xóa lượt này? (bắt buộc, được ghi vào nhật ký)');
