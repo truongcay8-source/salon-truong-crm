@@ -783,10 +783,15 @@ app.get('/api/visits/:id/receipt', (req, res) => {
   res.json({ visit: v, card_balance: v.card_id ? L.cardBalance(v.card_id) : null,
     salon: { name: s.salon_name, address: s.salon_address, phone: s.salon_phone, bank_info: s.bank_info, footer: s.receipt_footer } });
 });
+// Phiếu lưu tạm / chờ trả chung hôm nay, chưa thu đồng nào → thu ngân (ai cũng được) mở lại sửa + thanh toán
+const pendingVisit = (v) => v.group_pay && v.date === today() && !db.prepare('SELECT 1 FROM debt_payments WHERE visit_id=?').get(v.id);
 app.get('/api/visits/:id', (req, res) => {
   const v = L.getVisit(int(req.params.id));
   if (!v || v.status !== 'done') throw new HttpError(404, 'Không tìm thấy lượt làm');
-  const out = L.maskVisitMoney(v, req.user);
+  const pend = pendingVisit(v);
+  const out = pend ? { ...v, cost: req.user.role === 'owner' ? v.cost : null } : L.maskVisitMoney(v, req.user);
+  if (pend && req.user.role !== 'owner' && out.materials) out.materials = out.materials.map((m) => ({ ...m, unit_cost: null }));
+  out.pending = !!pend;
   out.can_edit = L.canEditVisit(req.user, v);
   res.json(out);
 });
@@ -810,7 +815,7 @@ app.put('/api/visits/:id', (req, res) => {
   const v = db.prepare("SELECT * FROM visits WHERE id=? AND status='done'").get(int(req.params.id));
   if (!v) throw new HttpError(404, 'Không tìm thấy lượt làm');
   // Hóa đơn đã hoàn thành: chỉ Lãnh đạo (nick Vinh) sửa tiền, dịch vụ, giảm giá; người khác chỉ sửa ghi chú
-  if (req.user.role !== 'owner') L.updateVisitNotes(req.body, req.user, v);
+  if (req.user.role !== 'owner' && !pendingVisit(v)) L.updateVisitNotes(req.body, req.user, v);
   else {
     L.saveVisit(req.body, req.user, v);
     // Hóa đơn nhập từ sổ đã sửa tay → đồng bộ sổ lần sau không ghi đè

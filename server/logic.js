@@ -162,9 +162,11 @@ function recalcCommissions(from) {
 }
 function saveVisit(input, user, existing, opts = {}) {
   const isNew = !existing;
-  if (!isNew && !canEditVisit(user, existing)) throw new HttpError(403, 'Nhân viên chỉ sửa được lượt của mình trong ngày. Nhờ quản lý sửa.');
+  // Phiếu lưu tạm hôm nay, chưa thu đồng nào: thu ngân nào cũng mở lại sửa + thanh toán được
+  const pendingOpen = !isNew && existing.group_pay && existing.date === today() && !db.prepare('SELECT 1 FROM debt_payments WHERE visit_id=?').get(existing.id);
+  if (!isNew && !pendingOpen && !canEditVisit(user, existing)) throw new HttpError(403, 'Nhân viên chỉ sửa được lượt của mình trong ngày. Nhờ quản lý sửa.');
   // Hóa đơn đã hoàn thành: chỉ quản lý trở lên sửa tiền (dịch vụ, giá, giảm giá, tip, thẻ, hình thức TT)
-  if (!isNew && user.role === 'staff') throw new HttpError(403, 'Hóa đơn đã hoàn thành, chỉ quản lý sửa được tiền. Nhân viên chỉ sửa ghi chú.');
+  if (!isNew && !pendingOpen && user.role === 'staff') throw new HttpError(403, 'Hóa đơn đã hoàn thành, chỉ quản lý sửa được tiền. Nhân viên chỉ sửa ghi chú.');
   const date = isDate(input.date) ? input.date : today();
   if (user.role === 'staff' && date !== today()) throw new HttpError(403, 'Nhân viên chỉ ghi lượt làm của ngày hôm nay');
   let customerId = int(input.customer_id) || null;
