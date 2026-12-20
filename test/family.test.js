@@ -1349,6 +1349,25 @@ test('Người nhà trả chung: mỗi người 1 hóa đơn chờ, thu 1 lần 
   for (const id of [a.id, b.id]) db.prepare("UPDATE visits SET status='deleted' WHERE id=?").run(id);
 });
 
+test('Khách mượn tiền mặt / đổi tiền: két giảm, không tính doanh thu; trả TM thì chặn', () => {
+  const L = require('../server/logic'); const POS = require('../server/pos');
+  const owner = db.prepare("SELECT * FROM users WHERE role='owner' ORDER BY id").get();
+  const s = db.prepare("SELECT id FROM users WHERE role<>'owner' AND active=1 ORDER BY id").get().id;
+  const svc = db.prepare('SELECT * FROM services WHERE active=1 ORDER BY id').get();
+  const td = L.today();
+  const c = db.prepare("INSERT INTO customers(code,name) VALUES ('KHLEND','Khách mượn')").run().lastInsertRowid;
+  const e0 = POS.expectedCash(td), s0 = L.salesReport(td, td, { role: 'owner' }).summary;
+  assert.throws(() => L.saveVisit({ customer_id: c, date: td, main_staff_id: s, items: [{ service_id: svc.id, price: 300000 }], payment_method: 'Tiền mặt', cash_lent: 200000 }, owner), /chuyển khoản/);
+  const id = L.saveVisit({ customer_id: c, date: td, main_staff_id: s, items: [{ service_id: svc.id, price: 300000 }], payment_method: 'Chuyển khoản', cash_lent: 200000 }, owner);
+  const e1 = POS.expectedCash(td), s1 = L.salesReport(td, td, { role: 'owner' }).summary;
+  assert.equal(e0.total - e1.total, 200000, 'két giảm đúng số đưa khách');
+  assert.equal(s1.service_sales - s0.service_sales, 300000, 'doanh thu chỉ tiền dịch vụ');
+  assert.equal(s1.cash_lent - s0.cash_lent, 200000);
+  db.prepare("INSERT INTO cash_swaps(date,amount,method,created_by) VALUES (?,?,?,?)").run(td, 500000, 'Chuyển khoản', owner.id);
+  assert.equal(e1.total - POS.expectedCash(td).total, 500000);
+  db.prepare("UPDATE visits SET status='deleted' WHERE id=?").run(id); db.prepare('DELETE FROM cash_swaps').run();
+});
+
 test('Nhập bảng lương từ Excel: tổng thu nhập = file, ứng = tip đã trả, thực nhận = còn phải trả; chốt luôn', async () => {
   const P = require('../server/payroll');
   const ExcelJS = require('exceljs');

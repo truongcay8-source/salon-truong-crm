@@ -53,18 +53,24 @@ function pay(body, user) {
       }
       out.push({ id: v.id, code: v.code, amount: amt });
     });
+    const lent = Math.max(0, Math.round(Number(body.lent) || 0));
+    if (lent) {
+      if (/mặt/i.test(method)) throw bad('Khách mượn tiền mặt thì phải trả bằng chuyển khoản / quẹt thẻ');
+      if (tipTo == null) throw bad('Ghi khách mượn tiền mặt ở phiếu thu hôm nay');
+      db.prepare('UPDATE visits SET cash_lent=cash_lent+? WHERE id=?').run(lent, tipTo);
+    }
     if (tip > 0) {
       if (tipTo == null) throw bad('Tip chỉ ghi được khi có hóa đơn hôm nay – ghi tip ở phiếu thu');
       db.prepare('UPDATE visits SET tip=tip+? WHERE id=?').run(tip, tipTo);
     }
-    audit(user.id, 'group_pay', 'visit', vs[0].id, { visits: out, method, total, tip });
-    return { ok: true, total, tip, visits: out };
+    audit(user.id, 'group_pay', 'visit', vs[0].id, { visits: out, method, total, tip, lent });
+    return { ok: true, total, tip, lent, visits: out };
   })();
 }
 
 // Khách có lịch hôm nay mà chưa lập phiếu (để biết ai còn phải ghi phiếu trước khi thu chung)
 function todayPeople() {
-  return db.prepare(`SELECT a.id, a.time, a.service, a.customer_id, COALESCE(c.name, a.guest_name) name, c.relation, u.full_name staff_name
+  return db.prepare(`SELECT a.id, a.date, a.time, a.service, a.customer_id, a.staff_id, a.assistant_id, c.code customer_code, COALESCE(c.name, a.guest_name) name, c.relation, u.full_name staff_name
     FROM appointments a LEFT JOIN customers c ON c.id=a.customer_id LEFT JOIN users u ON u.id=a.staff_id
     LEFT JOIN visits v ON v.id=a.visit_id AND v.status='done'
     WHERE a.date=? AND a.status IN ('booked','arrived') AND v.id IS NULL ORDER BY a.time, a.id`).all(L.today());

@@ -253,6 +253,14 @@ function saveVisit(input, user, existing, opts = {}) {
     if (pay2Amount >= cashPaid) throw bad('Số trả cách thứ 2 phải nhỏ hơn số khách trả ' + cashPaid.toLocaleString('vi-VN') + 'đ');
   }
 
+  // Khách mượn tiền mặt của tiệm, chuyển khoản trả gộp (đổi tiền): không phải doanh thu, chỉ trừ két tiền mặt
+  const cashLent = Math.max(0, int(input.cash_lent) || 0);
+  if (cashLent && !opts.imported) {
+    const cashM = methods.find((m) => /mặt/i.test(m));
+    const nonCash = (cashPaid > 0 && pm && pm !== cashM) || (pay2Method && pay2Method !== cashM) || input.group_pay;
+    if (!nonCash) throw bad('Khách mượn tiền mặt thì phải trả bằng chuyển khoản / quẹt thẻ');
+  }
+
   // Hoa hồng tính trên tiền dịch vụ sau giảm giá, không gồm phụ thu (phụ thu chia riêng bên dưới)
   const serviceNet = Math.max(0, total - surcharge);
   const factor = subtotal > 0 ? serviceNet / subtotal : 0;
@@ -275,7 +283,7 @@ function saveVisit(input, user, existing, opts = {}) {
   const row = {
     customer_id: customerId, date, time: str(input.time), main_staff_id: mainStaff, assistant_id: assistant,
     subtotal, surcharge, discount, discount_reason: str(input.discount_reason), total, line_disc: lineDiscTotal,
-    card_id: cardId, card_paid: cardPaid, cash_paid: cashPaid, payment_method: cashPaid > 0 ? pm : null, pay2_method: pay2Method, pay2_amount: pay2Amount, debt, group_pay: groupPay,
+    card_id: cardId, card_paid: cardPaid, cash_paid: cashPaid, payment_method: cashPaid > 0 ? pm : null, pay2_method: pay2Method, pay2_amount: pay2Amount, debt, group_pay: groupPay, cash_lent: cashLent,
     tip: Math.max(0, int(input.tip)), tip_private: Math.max(0, int(input.tip_private)),
     tip_private_to: int(input.tip_private) > 0 ? int(input.tip_private_to) || mainStaff : null, main_commission: mainCommission, assistant_commission: assistantCommission,
     surcharge_main: sc.main, surcharge_assist: sc.assist,
@@ -588,6 +596,9 @@ function salesReport(from, to, user) {
     WHERE v.status='done' AND p.kind='pay' AND p.date BETWEEN ? AND ?`).all(from, to);
   summary.debt_in = repaid.reduce((s, r) => s + r.amount, 0);
   summary.service_cash += summary.debt_in;
+  // Đổi tiền: khách CK / quẹt thẻ thêm để lấy tiền mặt của tiệm (không phải doanh thu)
+  summary.cash_lent = db.prepare("SELECT COALESCE(SUM(cash_lent),0) s FROM visits WHERE status='done' AND date BETWEEN ? AND ?").get(from, to).s;
+  try { summary.cash_lent += db.prepare('SELECT COALESCE(SUM(amount),0) s FROM cash_swaps WHERE date BETWEEN ? AND ?').get(from, to).s; } catch { /* chưa có bảng */ }
   for (const r of repaid) { const k = r.m || 'Chưa ghi'; summary.by_method[k] = (summary.by_method[k] || 0) + r.amount; }
   summary.money_in = summary.service_cash + summary.card_sales;
   // Tách 3 loại doanh số (chỉ Lãnh đạo xem): dịch vụ làm tại tiệm / bán sản phẩm / bán thẻ

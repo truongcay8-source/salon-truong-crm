@@ -18,6 +18,16 @@ CREATE TABLE IF NOT EXISTS cash_closes (
   created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
 CREATE INDEX IF NOT EXISTS idx_cash_closes_date ON cash_closes(date);
+-- Đổi tiền (Vinh 20/12): khách chuyển khoản / quẹt thẻ để lấy tiền mặt của tiệm, không kèm hóa đơn. Không phải doanh thu, không phải chi phí
+CREATE TABLE IF NOT EXISTS cash_swaps (
+  id INTEGER PRIMARY KEY,
+  date TEXT NOT NULL,
+  amount INTEGER NOT NULL,
+  method TEXT NOT NULL,
+  note TEXT,
+  created_by INTEGER,
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
 `);
 
 const cashName = () => getSettings().payment_methods.split(',').map((s) => s.trim()).find((m) => /mặt/i.test(m)) || 'Tiền mặt';
@@ -28,7 +38,9 @@ const cashName = () => getSettings().payment_methods.split(',').map((s) => s.tri
 function expectedCash(date) {
   const cash = cashName();
   let visits = 0, tips = 0, n = 0;
-  for (const v of db.prepare("SELECT cash_paid, payment_method, pay2_method, pay2_amount, tip FROM visits WHERE status='done' AND date=?").all(date)) {
+  let lent = 0;
+  for (const v of db.prepare("SELECT cash_paid, payment_method, pay2_method, pay2_amount, tip, cash_lent FROM visits WHERE status='done' AND date=?").all(date)) {
+    lent += v.cash_lent || 0;
     const p2 = v.pay2_method && v.pay2_amount ? v.pay2_amount : 0;
     let c = 0;
     if (v.payment_method === cash) c += v.cash_paid - p2;
@@ -50,8 +62,10 @@ function expectedCash(date) {
   const reimb = db.prepare("SELECT COALESCE(SUM(amount),0) s FROM expenses WHERE kind='out' AND status='approved' AND reimburse_method='fund' AND reimbursed_at=?").get(date).s;
   const topup = db.prepare("SELECT COALESCE(SUM(amount),0) s FROM expenses WHERE kind='in' AND date=?").get(date).s;
   const income = visits + tips + cards + debts;
-  const total = float + topup + income - spent - reimb;
-  return { float, target, topup, visits, tips, cards, debts, income, spent, spent_rows: spentRows, reimb, total, keep: Math.min(total, target), handover: Math.max(0, total - target), short: Math.max(0, target - total), invoices: n };
+  const swapRows = db.prepare('SELECT s.id, s.amount, s.method, s.note, u.full_name by_name FROM cash_swaps s LEFT JOIN users u ON u.id=s.created_by WHERE s.date=? ORDER BY s.id').all(date);
+  lent += swapRows.reduce((s, x) => s + x.amount, 0);
+  const total = float + topup + income - spent - reimb - lent;
+  return { float, target, topup, visits, tips, cards, debts, income, spent, spent_rows: spentRows, reimb, lent, swap_rows: swapRows, total, keep: Math.min(total, target), handover: Math.max(0, total - target), short: Math.max(0, target - total), invoices: n };
 }
 
 function board(date, user) {
@@ -93,7 +107,7 @@ function board(date, user) {
     // Tổng tiền cả ngày (chỉ Lãnh đạo): doanh số, theo hình thức trả, trừ thẻ, chưa trả, bán thẻ, tip
     const sm = L.salesReport(date, date, { role: 'owner' }).summary;
     out.totals = { visits: sm.visits, sales: sm.service_sales, by_method: sm.by_method, paid_by_card: sm.paid_by_card, paid_by_gift: sm.paid_by_gift,
-      unpaid: sm.unpaid, card_sales: sm.card_sales, tips: sm.tips, money_in: sm.money_in };
+      unpaid: sm.unpaid, card_sales: sm.card_sales, tips: sm.tips, money_in: sm.money_in, cash_lent: sm.cash_lent || 0 };
     out.closes = db.prepare('SELECT k.*, u.full_name user_name FROM cash_closes k LEFT JOIN users u ON u.id=k.user_id WHERE k.date=? ORDER BY k.id').all(date)
       .map((k) => ({ ...k, detail: k.detail ? JSON.parse(k.detail) : null, diff: k.counted - k.expected }));
   }
@@ -144,6 +158,26 @@ function mount(app, { OWNER }) {
   app.get('/api/pos/group-pay/today', (req, res) => { const G = require('./grouppay'); res.json({ invoices: G.candidates(req.user), people: G.todayPeople() }); });
   app.get('/api/pos/group-pay/customer/:id', (req, res) => res.json(require('./grouppay').openFor(int(req.params.id))));
   app.post('/api/pos/group-pay', (req, res) => res.json(require('./grouppay').pay(req.body || {}, req.user)));
+  // Đổi tiền: khách CK/thẻ lấy tiền mặt (ai cũng ghi được); xóa ghi nhầm: Lãnh đạo hoặc người ghi trong ngày
+  app.post('/api/pos/swap', (req, res) => {
+    const b = req.body || {};
+    const amount = Math.round(Number(String(b.amount ?? '').replace(/[^\d]/g, '')));
+    if (!(amount > 0) || amount > 1e8) throw bad('Nhập số tiền mặt đưa khách');
+    const method = L.str(b.method);
+    const ms = getSettings().payment_methods.split(',').map((s) => s.trim());
+    if (!ms.includes(method) || /mặt/i.test(method)) throw bad('Chọn khách chuyển khoản hay quẹt thẻ');
+    const id = db.prepare('INSERT INTO cash_swaps(date,amount,method,note,created_by) VALUES (?,?,?,?,?)').run(L.today(), amount, method, L.str(b.note), req.user.id).lastInsertRowid;
+    audit(req.user.id, 'cash_swap', 'cash_swaps', id, { amount, method });
+    res.json({ ok: true, id });
+  });
+  app.delete('/api/pos/swap/:id', (req, res) => {
+    const s = db.prepare('SELECT * FROM cash_swaps WHERE id=?').get(int(req.params.id));
+    if (!s) throw bad('Không tìm thấy');
+    if (req.user.role !== 'owner' && !(s.created_by === req.user.id && s.date === L.today())) throw bad('Chỉ Lãnh đạo xóa được');
+    db.prepare('DELETE FROM cash_swaps WHERE id=?').run(s.id);
+    audit(req.user.id, 'cash_swap_delete', 'cash_swaps', s.id, s);
+    res.json({ ok: true });
+  });
   app.post('/api/pos/close', (req, res) => {
     const b = req.body || {};
     const counted = Math.round(Number(String(b.counted ?? '').replace(/[^\d]/g, '')));
