@@ -1849,7 +1849,7 @@ async function visitForm(v = {}, after) {
   if (v.assistant_id) items.forEach((it) => { if (it.assistant_id === '' || it.assistant_id == null) it.assistant_id = Number(v.assistant_id); });
   const custSel = v.customer || (v.customer_id ? { id: v.customer_id, code: v.customer_code || '', name: v.customer_name || '' } : null);
   openModal(isEdit ? `Sửa hóa đơn ${v.code}` : '💰 Thanh toán', `<form id="vf"><div class="form-grid">
-    <div class="full"><label>Khách hàng *</label>${customerPicker('customer_id', custSel)}<div id="todayPick" class="today-pick"></div><div id="custEdit"></div></div>
+    <div class="full"><label>Khách hàng *</label>${customerPicker('customer_id', custSel)}<div id="custEdit"></div></div>
     <div><label>Ngày</label><input type="date" name="date" value="${v.date || S.today}" ${!isMgr() ? 'readonly' : ''}></div>
     <div><label>Giờ</label><input type="time" name="time" value="${v.time || new Date().toTimeString().slice(0, 5)}"></div>
     <div><label>Người nhận khách *</label><select name="main_staff_id" required>${staffOptions(v.main_staff_id || (!isMgr() ? S.me.id : null))}</select><input type="hidden" name="assistant_id" value=""></div>
@@ -2166,7 +2166,7 @@ async function visitForm(v = {}, after) {
     });
   }
   (async () => {
-    const box = $('#todayPick'); if (!box || isEdit) return;
+    const box = $('#todayPick'); if (!box || isEdit) return; // Vinh 23/12: bỏ gợi ý 'khách đặt lịch hôm nay' (không render ô này nữa)
     const day = f.date.value || S.today;
     const list = (await api(`/appointments?from=${day}&to=${day}`).catch(() => [])).filter((a) => !['cancelled', 'noshow'].includes(a.status));
     if (!list.length) return;
