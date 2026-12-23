@@ -3256,7 +3256,7 @@ VIEWS.formula = async (main) => {
   const todoN = r.rows.filter((x) => !x.has_formula).length;
   let rows = r.rows.filter((x) => (only === 'todo' ? !x.has_formula : true) && (!mine || x.mine));
   const P = (o) => go('formula', { scope, only, mine: mine ? '1' : '', ...o });
-  main.innerHTML = header('Ghi công thức', 'Ghi lượng thuốc từng đầu hóa chất. App tự tính giá cốt (chỉ Lãnh đạo xem giá).') + `
+  main.innerHTML = header('Ghi công thức', 'Ghi lượng thuốc từng đầu hóa chất.') + `
     <div class="card">
       <div class="tabs" style="margin-bottom:8px">${[['day', 'Hôm nay'], ['week', '7 ngày'], ['month', 'Tháng này']].map(([k, l]) => `<button data-sc="${k}" class="${k === scope ? 'active' : ''}">${l}</button>`).join('')}</div>
       <div class="row" style="gap:6px;flex-wrap:wrap">
