@@ -3631,7 +3631,7 @@ function showImport(r, sel) {
         ${s.warnings.map((w) => `<div class="small" style="color:var(--warn)">⚠ ${esc(w)}</div>`).join('')}</div>`;
 }
 // Nhập Excel THEO MẪU – 1 quy trình cho mọi loại: Tải mẫu → điền → Kiểm tra → Nhập
-const TPL_TYPES = () => [['purchase', 'Nhập hàng', isOwner()], ['stockout', 'Xuất kho', true], ['payroll', 'Bảng lương', isOwner()], ['attendance', 'Chấm công', true]].filter((t) => t[2]);
+const TPL_TYPES = () => [['purchase', 'Nhập hàng', isOwner()], ['stockout', 'Xuất kho', true], ['payroll', 'Bảng lương', isOwner()], ['attendance', 'Chấm công', true], ['formula', 'Dán công thức', true]].filter((t) => t[2]);
 function tplCard() {
   const t = S.params.tpl && TPL_TYPES().some((x) => x[0] === S.params.tpl) ? S.params.tpl : TPL_TYPES()[0][0];
   const help = {
@@ -3639,7 +3639,14 @@ function tplCard() {
     stockout: 'Ghi: ngày, tên hàng, số lượng, lý do (hỏng, tặng, trả NCC…). <b>App tự ra:</b> tồn còn lại, giá vốn hàng xuất.',
     payroll: 'Ghi: ngày công, KPI, số lỗi, ứng lương, cộng/trừ khác. <b>App tự ra:</b> doanh số, hoa hồng, tip, lương cứng, thực nhận.',
     attendance: 'Chấm công đã có mẫu riêng: trang Chấm công › Xuất Excel (lấy mẫu) → điền giờ → Nhập Excel → Kiểm tra → Nhập.',
+    formula: 'Dán nguyên đoạn công thức thợ ghi (mỗi lần bắt đầu bằng ngày, vd "7/11 c Hà 0972…"). App tách từng khách, gợi ý đúng hồ sơ + hóa đơn hóa chất ngày đó. <b>Lưu xong:</b> công thức vào hồ sơ khách, giá cốt + trừ kho tự tính.',
   }[t];
+  if (t === 'formula') return `<div class="card" id="tplCard"><h3>Nhập dữ liệu theo mẫu</h3>
+    <div class="tabs">${TPL_TYPES().map(([k, l]) => `<button data-tpl="${k}" class="${k === t ? 'active' : ''}">${l}</button>`).join('')}</div>
+    <div class="small muted" style="margin:8px 0">${help}</div>
+    <textarea id="fpText" rows="8" placeholder="7/11 c Hà 0972178632&#10;Tóc tự nhiên 1cm&#10;B9cb 25ml 9graypearl 15ml oxi 20…&#10;Kqua: ok"></textarea>
+    <div class="row" style="margin-top:8px"><button class="btn" id="fpChk">Tách công thức</button><button class="btn primary" id="fpGo" disabled>Lưu</button></div>
+    <div class="err" id="tplErr"></div><div id="fpRes"></div></div>`;
   return `<div class="card" id="tplCard"><h3>Nhập dữ liệu theo mẫu</h3>
     <div class="tabs">${TPL_TYPES().map(([k, l]) => `<button data-tpl="${k}" class="${k === t ? 'active' : ''}">${l}</button>`).join('')}</div>
     <div class="small muted" style="margin:8px 0">${help}</div>
@@ -3667,9 +3674,77 @@ function tplShow(r) {
   return `<div style="margin-top:10px">${head}</div><div class="table-wrap" style="max-height:420px;overflow:auto;margin-top:6px"><table class="tpl-table"><thead><tr><th>Dòng</th><th>Nội dung</th><th>Kết quả</th></tr></thead>
     <tbody>${r.rows.map(row).join('')}</tbody></table></div>`;
 }
+// Dán công thức: tách → chọn khách/hóa đơn → lưu
+function fpBind() {
+  let list = [];
+  const custOpt = (c) => `<option value="${c.id}">${esc(c.name)}${c.phone ? ' · ' + esc(c.phone) : ''}${c.visits && c.visits.length ? ' · có HĐ ngày này' : ''}</option>`;
+  const visitOpts = (vs, sel) => `<option value="">— không gắn hóa đơn (chỉ hồ sơ khách)</option>` + vs.map((v) => `<option value="${v.id}" ${v.id === sel ? 'selected' : ''}>${esc(v.code || '')} · ${esc(v.items || '')}${v.staff ? ' · ' + esc(v.staff) : ''}${v.formula ? ' · đã có công thức (sẽ thay)' : ''}</option>`).join('');
+  const costOf = (text) => {
+    if (!window.parseFormula) return '';
+    const r = window.parseFormula(text, S.materials);
+    const cost = isOwner() ? r.lines.reduce((a, l) => { const m = S.materials.find((x) => x.id === l.material_id); return a + (m && m.cost_per_size ? m.cost_per_size * l.amt : 0); }, 0) : 0;
+    return (r.lines.length ? `Đọc được ${r.lines.length} loại thuốc${cost ? ` · giá cốt ≈ <b>${money(Math.round(cost))}</b>` : ''}` : '<span style="color:var(--warn)">Chưa đọc được thuốc nào</span>')
+      + (r.unknown.length ? ` · <span style="color:var(--warn)">chưa nhận ra: ${r.unknown.map(esc).join(', ')}</span>` : '');
+  };
+  const card = (e, i) => `<div class="fp-item" data-i="${i}">
+    <div class="row" style="gap:6px;align-items:center"><input type="checkbox" class="fp-on" ${e.customer_id && e.date ? 'checked' : ''} style="width:auto">
+      <input type="date" class="fp-date" value="${e.date || ''}" style="width:auto"><b>${esc(e.header)}</b>${e.raw_date && !e.date ? ` <span style="color:var(--danger)">(ngày "${esc(e.raw_date)}")</span>` : ''}</div>
+    <div class="row" style="gap:6px;margin-top:6px"><select class="fp-cust" style="flex:1;min-width:180px"><option value="">— chọn khách —</option>${e.candidates.map(custOpt).join('')}<option value="find">Tìm khách khác…</option></select>
+      <input class="fp-q" placeholder="gõ tên / SĐT" style="display:none;flex:1;min-width:140px">
+      <select class="fp-visit" style="flex:1;min-width:180px">${visitOpts(((e.candidates.find((c) => c.id === e.customer_id) || {}).visits) || [], e.visit_id)}</select></div>
+    ${e.issues.length ? `<div class="small" style="color:var(--warn);margin-top:4px">${e.issues.map(esc).join(' · ')}</div>` : ''}
+    ${e.hair_before || e.wish ? `<div class="small muted" style="margin-top:4px">${e.hair_before ? 'Tóc: ' + esc(e.hair_before).replace(/\n/g, '; ') : ''}${e.wish ? ' · Mong muốn: ' + esc(e.wish) : ''}</div>` : ''}
+    <textarea class="fp-f" rows="3" style="margin-top:4px">${esc(e.formula)}</textarea><div class="small fp-cost">${costOf(e.formula)}</div>
+    ${e.result ? `<div class="small muted">Kết quả: ${esc(e.result)}</div>` : ''}</div>`;
+  const count = () => { const n = $$('.fp-on').filter((x) => x.checked).length; $('#fpGo').disabled = !n; $('#fpGo').textContent = n ? `Lưu ${n} công thức` : 'Lưu'; };
+  $('#fpChk').onclick = () => guard($('#fpChk'), async () => {
+    $('#tplErr').textContent = '';
+    try { list = await api('/formula-paste/preview', { method: 'POST', body: { text: $('#fpText').value } }); } catch (e) { $('#tplErr').textContent = e.message; return; }
+    const ok = list.filter((e) => e.customer_id).length;
+    $('#fpRes').innerHTML = `<div style="margin:10px 0"><b>${list.length} công thức</b> · ${ok} đã khớp khách${list.length - ok ? ` · <span style="color:var(--warn)">${list.length - ok} cần chọn khách</span>` : ''} · <span class="muted">chưa lưu</span></div>` + list.map(card).join('');
+    $$('.fp-item').forEach((el) => {
+      const e = list[el.dataset.i];
+      el.querySelector('.fp-cust').value = e.customer_id || '';
+      const loadVisits = async () => {
+        const cid = el.querySelector('.fp-cust').value; const d = el.querySelector('.fp-date').value;
+        const vs = cid && cid !== 'find' && d ? await api(`/formula-paste/visits?customer_id=${cid}&date=${d}`) : [];
+        el.querySelector('.fp-visit').innerHTML = visitOpts(vs, vs[0] && vs[0].id);
+      };
+      el.querySelector('.fp-cust').onchange = (ev) => {
+        const q = el.querySelector('.fp-q');
+        if (ev.target.value === 'find') { q.style.display = ''; q.focus(); return; }
+        q.style.display = 'none'; el.querySelector('.fp-on').checked = !!ev.target.value && !!el.querySelector('.fp-date').value; count(); loadVisits();
+      };
+      el.querySelector('.fp-date').onchange = () => { loadVisits(); };
+      let tm;
+      el.querySelector('.fp-q').oninput = (ev) => { clearTimeout(tm); tm = setTimeout(async () => {
+        const v = ev.target.value.trim(); if (v.length < 2) return;
+        const r = await api('/customers?q=' + encodeURIComponent(v));
+        const sel = el.querySelector('.fp-cust');
+        sel.innerHTML = '<option value="">— chọn khách —</option>' + (r.rows || []).slice(0, 15).map(custOpt).join('') + '<option value="find">Tìm khách khác…</option>';
+      }, 300); };
+      el.querySelector('.fp-f').oninput = (ev) => { el.querySelector('.fp-cost').innerHTML = costOf(ev.target.value); };
+      el.querySelector('.fp-on').onchange = count;
+    });
+    count();
+  });
+  $('#fpGo').onclick = () => guard($('#fpGo'), async () => {
+    const entries = $$('.fp-item').filter((el) => el.querySelector('.fp-on').checked).map((el) => {
+      const e = list[el.dataset.i];
+      return { customer_id: el.querySelector('.fp-cust').value, visit_id: el.querySelector('.fp-visit').value || null, date: el.querySelector('.fp-date').value,
+        formula: el.querySelector('.fp-f').value, result: e.result, hair_before: e.hair_before, wish: e.wish };
+    });
+    if (entries.some((x) => !x.customer_id || x.customer_id === 'find')) throw new Error('Có dòng đã tick nhưng chưa chọn khách');
+    const r = await api('/formula-paste/apply', { method: 'POST', body: { entries } });
+    $('#fpRes').innerHTML = `<div style="margin-top:10px"><b>Đã lưu ${r.saved} công thức</b> (${r.with_visit} gắn vào hóa đơn) · giá cốt + kho đã tính lại.</div>`
+      + `<div class="small muted">${r.rows.map((x) => `${dmy(x.date)} ${esc(x.customer)}${x.visit ? ' · ' + esc(x.visit) : ''}`).join('<br>')}</div>`;
+    $('#fpGo').disabled = true; toast(`Đã lưu ${r.saved} công thức`);
+  });
+}
 function tplBind() {
   $$('[data-tpl]').forEach((b) => (b.onclick = () => go('excel', { tpl: b.dataset.tpl })));
   if ($('#tplAtt')) { $('#tplAtt').onclick = () => go('attendance'); return; }
+  if ($('#fpChk')) { fpBind(); return; }
   const t = $('[data-tpl].active').dataset.tpl;
   const month = () => ($('#tplMonth') ? $('#tplMonth').value : '');
   $('#tplDl').onclick = () => guard($('#tplDl'), async () => {
