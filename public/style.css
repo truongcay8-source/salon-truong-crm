@@ -462,3 +462,6 @@ svg.i { width: 1.15em; height: 1.15em; flex: none; vertical-align: -0.2em; }
 details.card > summary { cursor: pointer; list-style: none; }
 details.card > summary::-webkit-details-marker { display: none; }
 details.card[open] > summary { margin-bottom: 8px; }
+
+.fp-item { border: 1px solid var(--line, #e5e0da); border-radius: 10px; padding: 10px; margin-top: 8px; }
+.fp-item textarea { font-size: 14px; }
