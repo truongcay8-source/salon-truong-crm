@@ -11,6 +11,7 @@
   // materials: [{id, name, size, size_unit, formula_keys, formula_default, active, kind}]
   function parseFormula(text, materials) {
     const f = fold(text).replace(/[’'′]/g, "'");
+    const f2 = f.replace(/(\d),(\d)/g, '$1.$2').replace(/\b(?:oxic|ooiv?|oxiv|oxy?c)\s*(?=\d)/g, 'oxi ').replace(/(\d)\s*(ml|g|gr)(?=\d)/g, '$1$2 ');
     const mats = (materials || []).filter((m) => m.kind !== 'retail' && m.active !== 0);
     const keyed = [];
     for (const m of mats) for (const k of String(m.formula_keys || '').split(',')) { const s = squash(k); if (s.length >= 2) keyed.push({ k: s, m }); }
@@ -19,28 +20,57 @@
     keyed.sort((a, b) => b.k.length - a.k.length);
     const def = mats.find((m) => m.formula_default);
     const oxiMat = (vol) => mats.find((m) => { const x = fold(m.name).match(/(\d+)\s*vol/); return x && Number(x[1]) === vol && /activator|oxi|oxy|tro nhuom|developer/.test(fold(m.name)); });
-    const ratioM = f.match(/\b1\s*[:/]\s*(\d+(?:[.,]\d+)?)/);
+    const ratioM = f.replace(/(\d),(\d)/g, '$1.$2').match(/\b1\s*[:/]\s*(\d+(?:\.\d+)?)/);
     const ratio = ratioM ? Number(ratioM[1].replace(',', '.')) : 1;
 
+    // Vinh 23/12: công thức nhiều màu bị sót → đọc theo từng đoạn (tách bởi + , ; xuống dòng, "chấm chân:", "thân ngọn:"),
+    // tự nhận chiều "màu rồi lượng" (9nb 30ml) hay "lượng rồi màu" (40ml 5.15), bỏ chữ thừa (chấm chân, thêm, màu…),
+    // oxi không ghi lượng = tổng màu TRƯỚC nó trong cùng bước × tỷ lệ, sửa lỗi gõ (colbalt, oxic20, oõi10).
     const colors = [], oxis = [], unknown = [], unknownKeys = [];
-    const re = /(\d+(?:[.,]\d+)?)\s*(ml|gr|gam|g)(?![a-z])/g;
-    let m, prev = 0;
-    while ((m = re.exec(f))) {
-      let label = f.slice(prev, m.index);
-      prev = m.index + m[0].length;
-      const cut = Math.max(label.lastIndexOf('+'), label.lastIndexOf(','), label.lastIndexOf(';'), label.lastIndexOf(':'), label.lastIndexOf('\n'), label.lastIndexOf('('));
-      label = label.slice(cut + 1).trim().split(/\s+/).slice(-2).join(' ');
-      const amt = Number(m[1].replace(',', '.'));
-      if (!label || !(amt > 0)) continue;
-      if (OXI.test(label)) { const v = label.match(/(\d+(?:[.,]\d+)?)\s*(%|vol)?/); oxis.push({ vol: v ? volOf(Number(v[1].replace(',', '.')), v[2]) : null, amt, label }); continue; }
-      colors.push({ label, amt });
+    const AMT = /(\d+(?:\.\d+)?)\s*(ml|gr|gam|g)(?![a-z])/g;
+    const OXM = /\b(?:oxi|oxy|oxit|oxidant|developer|activator)\s*(\d+(?:\.\d+)?)\s*(%|vol)?/g;
+    const NOISE = new Set(['cham', 'chan', 'than', 'ngon', 'toan', 'bo', 'them', 'mau', 'con', 'lai', 'vao', 'de', 'xong', 'phan', 'toning', 'lan', 'la', 'va', 'sau', 'do', 'roi', 'r',
+      'tren', 'duoi', 'nua', 'ha', 'moi', 'nhuom', 'tay', 'buoc', 'lop', 'mom', 'cach', 'tu', 'nhien', 'sang', 'nang', 'ra', 'ban', 'goi', 'pha', 'voi', 'cung', 'luc', 'dau', 'p1', 'p2', 'p3', 'ket', 'thuc']);
+    const clean = (t) => t.replace(/[.:'"’]+$/g, ' ').split(/\s+/).filter((w) => w && !NOISE.has(w.replace(/[.:]$/, '')) && !/^\d+('|cm|phut)$/.test(w) && !/^[-–.]+$/.test(w) && !/^lv\d*$/.test(w)).map((w) => w.replace(/[.:]$/, ''));
+    let pending = 0, pendingRatio = ratio, anyOxi = false;
+    const lineRatio = (ln) => { const r = ln.match(/\b1\s*[:/]\s*(\d+(?:\.\d+)?)/); return r ? Number(r[1]) : ratio; };
+    for (const ln of f2.split(/\n|\|/)) {
+      const lr = lineRatio(ln);
+      for (const seg of ln.split(/[+;,(]|(?<!\d)\s*:|\.\s/)) {
+        const ams = [...seg.matchAll(AMT)];
+        const ox = [...seg.matchAll(OXM)].filter((o) => !/^\s*\d+(?:\.\d+)?\s*(ml|gr|gam|g)(?![a-z])/.test(seg.slice(o.index + o[0].length)));
+        const events = [...ams.map((m) => ({ k: 'a', m, at: m.index })), ...ox.map((m) => ({ k: 'o', m, at: m.index }))].sort((a, b) => a.at - b.at);
+        if (!events.length) continue;
+        const after = ams.length && !clean(seg.slice(0, ams[0].index)).length;
+        ams.forEach((m, n) => {
+          const amt = Number(m[1]);
+          const lab = after ? clean(seg.slice(m.index + m[0].length, n + 1 < ams.length ? ams[n + 1].index : seg.length)) : clean(seg.slice(n ? ams[n - 1].index + ams[n - 1][0].length : 0, m.index));
+          let words = after ? lab.slice(0, 2) : lab.slice(-2);
+          if (after && words.length > 1 && /^(oxi|oxy|oxit)/.test(words[1])) words = words.slice(0, 1);
+          m.label = words.join(' ');
+          m.amt = amt;
+        });
+        for (const e of events) {
+          if (e.k === 'a') {
+            const { label, amt } = e.m;
+            if (!label || !(amt > 0)) continue;
+            if (OXI.test(label)) { const v = label.match(/(\d+(?:\.\d+)?)\s*(%|vol)?/); oxis.push({ vol: v ? volOf(Number(v[1]), v[2]) : null, amt, label }); pending = 0; anyOxi = true; continue; }
+            colors.push({ label, amt }); pending += amt; pendingRatio = lr;
+          } else if (pending > 0) {
+            oxis.push({ vol: volOf(Number(e.m[1]), e.m[2]), amt: Math.round(pending * lr * 10) / 10, label: e.m[0].trim(), guessed: true, ratio: lr });
+            pending = 0; anyOxi = true;
+          }
+        }
+      }
     }
-    // "oxi 20" không ghi lượng → lấy bằng tổng lượng màu × tỷ lệ pha (mặc định 1:1)
-    if (!oxis.length) {
-      const o = f.match(/\b(?:oxi|oxy|oxit|oxidant|developer|activator)\s*(\d+(?:[.,]\d+)?)\s*(%|vol)?/);
-      const total = colors.reduce((s, c) => s + c.amt, 0);
-      if (o && total) oxis.push({ vol: volOf(Number(o[1].replace(',', '.')), o[2]), amt: Math.round(total * ratio * 10) / 10, label: o[0].trim(), guessed: true });
-    }
+    void pendingRatio; void anyOxi;
+    // Gõ sai nhẹ (colbalt ↔ cobalt, graypearl ↔ graypear): so gần đúng với mã đã khai
+    const lev = (a, b) => { const d = Array.from({ length: a.length + 1 }, (_, i) => [i]); for (let j = 1; j <= b.length; j++) d[0][j] = j;
+      for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); return d[a.length][b.length]; };
+    const fuzzy = (s) => { const L = s.replace(/[^a-z]/g, ''); if (L.length < 4) return null; let best = null;
+      for (const x of keyed) { const k = x.k.replace(/[^a-z]/g, ''); if (k.length < 5 || k !== x.k.replace(/[\d.]/g, '')) continue; const tol = k.length >= 8 ? 2 : 1;
+        for (let w = k.length - 1; w <= k.length + 1; w++) for (let i = 0; i + w <= L.length; i++) { const dd = lev(L.slice(i, i + w), k); if (dd <= tol && (!best || dd < best.d)) best = { d: dd, x }; } }
+      return best && best.x; };
     const lines = [], warn = [];
     const add = (mat, amt, label, guessed) => {
       if (!mat.size) { const w = `${mat.name}: chưa khai dung tích 1 tuýp/chai (vào Kho › Sửa để điền)`; if (!warn.includes(w)) warn.push(w); return; }
@@ -49,13 +79,13 @@
     };
     for (const c of colors) {
       const s = squash(c.label);
-      const hit = keyed.find((x) => s.includes(x.k));
+      const hit = keyed.find((x) => s.includes(x.k)) || fuzzy(s);
       const mat = hit ? hit.m : /[a-z]/.test(s) && /\d/.test(s) ? def : null;
       if (mat) add(mat, c.amt, c.label, !hit); else { unknown.push(c.label + ' ' + c.amt + 'ml'); unknownKeys.push({ label: c.label, amt: c.amt }); }
     }
     for (const o of oxis) {
       const mat = o.vol ? oxiMat(o.vol) : null;
-      if (mat) add(mat, o.amt, o.label + (o.guessed ? ` (= lượng màu × ${ratio})` : ''), o.guessed); else { unknown.push(o.label + (o.vol ? ` (chưa có oxi ${o.vol}vol trong kho)` : '')); unknownKeys.push({ label: o.label, amt: o.amt, oxi: o.vol || true }); }
+      if (mat) add(mat, o.amt, o.label + (o.guessed ? ` (= lượng màu × ${o.ratio || ratio})` : ''), o.guessed); else { unknown.push(o.label + (o.vol ? ` (chưa có oxi ${o.vol}vol trong kho)` : '')); unknownKeys.push({ label: o.label, amt: o.amt, oxi: o.vol || true }); }
     }
     return { lines, unknown, unknownKeys, warn, ratio };
   }
