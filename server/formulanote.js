@@ -54,10 +54,10 @@ function shortKey(m, others) {
   const num = sw && !shade ? sw : null; // 9, 1030 (10-30)
   const plain = words.filter((w) => !/\d/.test(w)).map((w) => w.replace(/[^a-z]/g, '')).filter((w) => w.length >= 2 && !STOP.has(w));
   const series = (si > 0 ? words.slice(0, si) : words).filter((w) => !/\d/.test(w)).map((w) => w.replace(/[^a-z]/g, '')).filter((w) => w.length >= 3).pop() || '';
-  const ini = plain.map((w) => w[0]).join('');
-  const cands = [shade, ini && num ? ini + num : null, num && series ? series.slice(0, 2) + num : null,
+  // Không dùng chữ viết tắt kiểu "cb7" (dễ lẫn với "7cb" của Ordeve): số tông + tên màu theo cách thợ hay viết ("7cobalt", "9graypearl")
+  const cands = [shade, num && plain[0] ? num + plain[0] : null, num && plain.length > 1 ? num + plain.join('') : null, num && series ? series.slice(0, 2) + num : null,
     plain.length >= 2 && !shade && !num ? plain.slice(0, 2).join('') : null, plain[0] && plain[0].length >= 3 ? plain[0] + (num || '') : null,
-    ini && shade ? ini + shade : null, series && shade ? series.slice(0, 2) + shade : null, squash(m.code)];
+    series && shade ? series.slice(0, 2) + shade : null, squash(m.code)];
   for (const c of cands) { const k = squash(c || ''); if (k.length >= 2 && /[a-z]/.test(k) && !taken.has(k)) return k; }
   return squash(m.code) || null;
 }
