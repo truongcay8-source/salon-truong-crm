@@ -3257,7 +3257,8 @@ VIEWS.finance = async (main) => {
   const shift = (n) => { const [y, m] = month.split('-').map(Number); const d = new Date(Date.UTC(y, m - 1 + n, 1)); return d.toISOString().slice(0, 7); };
   const R = r.revenue, C = r.cogs, P = r.payroll, F = r.fixed, K = r.cash;
   const neg = (v) => (v ? '−' + money(v) : money(0));
-  const row = (l, v, cls = '', sub = '') => `<tr class="${cls}"><td>${l}${sub ? `<div class="small muted">${sub}</div>` : ''}</td><td class="num">${v}</td></tr>`;
+  // Vinh 23/12: trang dài "trôi tuột" → mỗi dòng 1 hàng, chi tiết ẩn (bấm dòng có ▸ để mở)
+  const row = (l, v, cls = '', sub = '') => `<tr class="${cls}${sub ? ' has-sub' : ''}"><td>${sub ? '<span class="caret">▸</span>' : ''}${l}${sub ? `<div class="small muted sub">${sub}</div>` : ''}</td><td class="num">${v}</td></tr>`;
   const sign = (v) => `<b style="color:${v < 0 ? 'var(--danger,#c0392b)' : 'var(--ok,#1e8449)'}">${v < 0 ? '−' + money(-v) : money(v)}</b>`;
   const estTxt = Object.entries(C.est).map(([g, v]) => `${esc(g)} ${money(v)}${r.rates[g] != null ? ` (${pct(r.rates[g])})` : ''}`).join(' · ');
   const H = r.head_cost;
@@ -3285,30 +3286,24 @@ VIEWS.finance = async (main) => {
       <div class="kpi"><div class="l">${r.profit < 0 ? '🔻 LỖ' : '✅ LÃI'} sau mọi chi phí</div><div class="v">${sign(r.profit)}</div><div class="s">${pct(r.profit_pct)} doanh thu · trước khấu hao ${r.ebitda < 0 ? '−' + money(-r.ebitda) : money(r.ebitda)}</div></div>
       <div class="kpi"><div class="l">Doanh thu hòa vốn</div><div class="v">${r.breakeven ? money(r.breakeven) : '—'}</div><div class="s">${r.breakeven ? (R.total >= r.breakeven ? 'đã vượt ' : 'còn thiếu ') + money(Math.abs(R.total - r.breakeven)) : ''}</div></div>
     </div>
-    ${warn.length ? `<div class="card" style="border-left:4px solid var(--warn,#e0a800)"><b>Cần lưu ý</b><ul style="margin:6px 0 0 18px">${warn.map((w) => `<li class="small">${w}</li>`).join('')}</ul></div>` : ''}
-    ${headCard}
-    <div class="grid2" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px">
-    <div class="card"><h3>Lãi / Lỗ tháng ${month.slice(5)}/${month.slice(0, 4)}</h3><div class="table-wrap"><table class="fin"><tbody>
-      ${row('Doanh thu dịch vụ tại tiệm', money(R.service), '', `giảm giá đã trừ ${money(R.discounts)}`)}
-      ${row('Doanh thu bán sản phẩm', money(R.product))}
-      ${R.gift ? row('− Khách dùng thẻ tri ân (không thu tiền)', neg(R.gift)) : ''}
-      ${row('<b>(1) DOANH THU</b>', `<b>${money(R.total)}</b>`, 'sum')}
-      ${row('− Hóa chất/vật tư đã xuất kho', neg(C.use))}
-      ${row('− Giá vốn sản phẩm đã bán', neg(C.sale))}
-      ${C.est_total ? row('− Giá vốn ước tính (lượt chưa ghi kho)', neg(C.est_total), '', estTxt) : ''}
+    ${warn.length ? `<details class="card fin-warn"><summary><b>${warn.length} điều cần lưu ý</b> <span class="small muted">· bấm để xem</span></summary><ul style="margin:6px 0 0 18px">${warn.map((w) => `<li class="small">${w}</li>`).join('')}</ul></details>` : ''}
+    <div class="tabs fin-tabs">${[['pl', 'Lãi / Lỗ'], ['cash', 'Dòng tiền'], ...(headCard ? [['head', 'Giá cốt hóa chất']] : []), ['input', 'Nhập chi phí, thu khác']].map(([k, l]) => `<button data-ft="${k}" class="${k === (S.params.tab || 'pl') ? 'active' : ''}">${l}</button>`).join('')}</div>
+    <div data-fp="head">${headCard}</div>
+    <div class="fin-pair">
+    <div class="card" data-fp="pl"><h3>Lãi / Lỗ tháng ${month.slice(5)}/${month.slice(0, 4)}</h3><div class="table-wrap"><table class="fin"><tbody>
+      ${row('<b>(1) DOANH THU</b>', `<b>${money(R.total)}</b>`, 'sum', [`Dịch vụ ${money(R.service)} (đã trừ giảm giá ${money(R.discounts)})`, `Bán sản phẩm ${money(R.product)}`, R.gift ? `Trừ thẻ tri ân −${money(R.gift)}` : ''].filter(Boolean).join('<br>'))}
+      ${row('− Giá vốn (hóa chất, sản phẩm)', neg(C.use + C.sale + (C.est_total || 0)), '', [`Hóa chất/vật tư xuất kho ${money(C.use)}`, `Sản phẩm đã bán ${money(C.sale)}`, C.est_total ? `Ước tính lượt chưa ghi kho ${money(C.est_total)}: ${estTxt}` : ''].filter(Boolean).join('<br>'))}
       ${row('<b>(2) LÃI GỘP</b>', `<b>${money(r.gross)}</b> <span class="small muted">${pct(r.gross_pct)}</span>`, 'sum')}
-      ${row('− Lương cứng + phụ cấp + KPI', neg(P.base + P.allowance + P.kpi + P.floor_topup), '', P.floor_topup ? 'gồm bù sàn ' + money(P.floor_topup) : '')}
-      ${row('− Hoa hồng + thưởng doanh số', neg(P.commission + P.bonus), '', 'theo Bảng lương, không tính tip')}
-      ${P.plus_minus ? row('− Cộng/trừ khác trong lương', P.plus_minus > 0 ? neg(P.plus_minus) : money(-P.plus_minus)) : ''}
+      ${row('− Lương nhân viên', neg(P.base + P.allowance + P.kpi + P.floor_topup + P.commission + P.bonus + (P.plus_minus || 0)), '', [`Lương cứng + phụ cấp + KPI ${money(P.base + P.allowance + P.kpi + P.floor_topup)}${P.floor_topup ? ' (gồm bù sàn ' + money(P.floor_topup) + ')' : ''}`, `Hoa hồng + thưởng doanh số ${money(P.commission + P.bonus)} (không tính tip)`, P.plus_minus ? `Cộng/trừ khác ${P.plus_minus > 0 ? '' : '−'}${money(Math.abs(P.plus_minus))}` : ''].filter(Boolean).join('<br>'))}
       ${row('− Chi phát sinh (đã duyệt)', neg(r.fund.total), '', r.fund.rows.map((x) => `${esc(x.category)} ${money(x.amount)}`).join(' · ')
         + (r.fund.spread && r.fund.spread.length ? `<br>chia tháng: ${r.fund.spread.map((x) => `${esc(x.note)} ${money(x.share)}/tháng (${money(x.amount)} ÷ ${x.months})`).join(' · ')}` : ''))}
-      ${F.rows.map((f) => row('− ' + esc(f.name), neg(f.amount), '', [f.cash ? '' : 'không chi tiền', f.source === 'tháng này' ? 'riêng tháng này' : '', esc(f.note)].filter(Boolean).join(' · '))).join('')}
+      ${row('− Chi phí cố định', neg(F.total), '', F.rows.map((f) => `${esc(f.name)} ${money(f.amount)}${[f.cash ? '' : 'không chi tiền', f.source === 'tháng này' ? 'riêng tháng này' : '', esc(f.note)].filter(Boolean).map((x) => ' · ' + x).join('')}`).join('<br>'))}
       ${r.other_income.total ? row('+ Thu nhập khác', `+${money(r.other_income.total)}`, '', r.other_income.rows.map((x) => `${esc(x.kind)}${x.note ? ' – ' + esc(x.note) : ''} ${money(x.amount)}`).join(' · ')) : ''}
       ${row(`<b>(3) ${r.profit < 0 ? 'LỖ' : 'LÃI'} SAU MỌI CHI PHÍ</b>`, sign(r.profit), 'sum big')}
       ${row('Lãi/lỗ trước khấu hao', r.ebitda < 0 ? '−' + money(-r.ebitda) : money(r.ebitda), '', 'cộng lại khấu hao – gần với tiền thật kiếm được')}
     </tbody></table></div></div>
-    <div class="card"><h3>Dòng tiền tháng (tiền thật vào/ra)</h3><div class="table-wrap"><table class="fin"><tbody>
-      ${row('Tiền khách trả dịch vụ + SP', money(K.in_service), '', 'không gồm ô hồng chưa trả, phần trừ thẻ')}
+    <div class="card" data-fp="cash"><h3>Dòng tiền tháng (tiền thật vào/ra)</h3><div class="table-wrap"><table class="fin"><tbody>
+      ${row('Tiền khách trả dịch vụ + SP', money(K.in_service), '', 'không gồm khách chưa trả, phần trừ thẻ')}
       ${row('Tiền bán thẻ', money(K.in_cards), '', 'thu trước – khách sẽ dùng dịch vụ sau')}
       ${K.in_other ? row('Thu nhập khác', money(K.in_other), '', 'lì xì khai trương…') : ''}
       ${row('<b>Tiền vào</b>', `<b>${money(K.in_total)}</b>`, 'sum')}
@@ -3318,7 +3313,8 @@ VIEWS.finance = async (main) => {
       ${row('− Nhập hàng trong tháng', neg(K.purchases))}
       ${row('<b>Tiền còn lại</b>', sign(K.net), 'sum big')}
     </tbody></table></div>
-    <div class="small muted" style="margin-top:8px">Khác với lãi/lỗ: bán thẻ là tiền thu trước (chưa phải doanh thu); khách dùng thẻ thì có doanh thu nhưng không có tiền vào. Tip ${money(R.tips)} là tiền khách cho thợ nên không tính. Lì xì cho cửa hàng ghi ở mục 🧧 Thu nhập khác.</div></div></div>
+    <details class="small muted" style="margin-top:8px"><summary>Vì sao khác lãi/lỗ?</summary>Khác với lãi/lỗ: bán thẻ là tiền thu trước (chưa phải doanh thu); khách dùng thẻ thì có doanh thu nhưng không có tiền vào. Tip ${money(R.tips)} là tiền khách cho thợ nên không tính. Lì xì cho cửa hàng ghi ở mục 🧧 Thu nhập khác.</details></div></div>
+    <div data-fp="input">
     <div class="card"><h3>🧧 Thu nhập khác (lì xì khai trương…)</h3><div class="small muted">Tiền khách/đối tác lì xì cho cửa hàng: <b>không</b> chia tip, <b>không</b> tính doanh số thợ, được cộng vào lãi/lỗ và dòng tiền.</div>
       <form id="oi" class="row" style="margin-top:8px;flex-wrap:wrap;gap:6px"><input type="date" name="date" value="${S.today.slice(0, 7) === month ? S.today : month + '-01'}" style="width:auto">
         <input name="kind" list="oikinds" value="Lì xì khai trương" style="flex:2;min-width:150px"><datalist id="oikinds"><option value="Lì xì khai trương"><option value="Lì xì Tết"><option value="Hỗ trợ NCC"><option value="Thu khác"></datalist>
@@ -3333,7 +3329,12 @@ VIEWS.finance = async (main) => {
         <label class="small" style="display:flex;align-items:center;gap:4px"><input type="checkbox" name="cash" checked style="width:auto">chi tiền</label><button class="btn primary">+ Thêm</button></form><div class="err"></div>
       ${F.rows.filter((f) => f.id).map((f) => `<div class="stat-line"><span>${esc(f.name)}${f.note ? ` <span class="small muted">${esc(f.note)}</span>` : ''}</span><span><b>${money(f.amount)}</b> <button class="btn sm" data-del="${f.id}">✕</button></span></div>`).join('')}
     </div>
-    <div class="card small muted">Cách tính: Doanh thu = tiền dịch vụ + sản phẩm đã làm trong tháng (cả phần khách trừ thẻ trả trước), bỏ phần dùng thẻ tri ân. Giá vốn = hóa chất/SP xuất kho theo giá nhập bình quân; lượt chưa ghi kho thì ước theo %. Lương lấy từ Bảng lương (chốt rồi thì lấy số chốt). Hòa vốn = chi phí cố định ÷ (1 − giá vốn và hoa hồng/doanh thu).</div>`;
+    </div>
+    <details class="card small muted"><summary>Cách tính các số</summary>Cách tính: Doanh thu = tiền dịch vụ + sản phẩm đã làm trong tháng (cả phần khách trừ thẻ trả trước), bỏ phần dùng thẻ tri ân. Giá vốn = hóa chất/SP xuất kho theo giá nhập bình quân; lượt chưa ghi kho thì ước theo %. Lương lấy từ Bảng lương (chốt rồi thì lấy số chốt). Hòa vốn = chi phí cố định ÷ (1 − giá vốn và hoa hồng/doanh thu).</details>`;
+  const ftab = (k) => { $$('[data-ft]', main).forEach((b) => b.classList.toggle('active', b.dataset.ft === k)); $('.fin-pair', main).classList.toggle('both', k === 'pl' || k === 'cash');
+    $$('[data-fp]', main).forEach((el) => (el.hidden = !(el.dataset.fp === k || (window.innerWidth > 1100 && (k === 'pl' || k === 'cash') && (el.dataset.fp === 'pl' || el.dataset.fp === 'cash'))))); };
+  $$('[data-ft]', main).forEach((b) => (b.onclick = () => ftab(b.dataset.ft))); ftab(S.params.tab || 'pl');
+  $$('.fin tr.has-sub', main).forEach((tr) => (tr.onclick = () => tr.classList.toggle('open')));
   const go2 = (m) => go('finance', { month: m });
   $('#pm').onclick = () => go2(shift(-1)); $('#nm').onclick = () => go2(shift(1)); $('#mo').onchange = (e) => e.target.value && go2(e.target.value);
   $('#fi').onsubmit = (e) => { e.preventDefault(); const b = formData(e.target); guard($('button.primary', e.target), async () => {
