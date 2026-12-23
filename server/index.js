@@ -1113,6 +1113,7 @@ stockMod.mount(app, { MGR, OWNER });
 const xlsxUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 60 * 1024 * 1024 } }); // sổ chi phí có ảnh hóa đơn ~20MB+
 require('./xltpl').mount(app, { MGR, upload: xlsxUpload });
 require('./formulapaste').mount(app, { MGR }); // Dán công thức thợ ghi → đúng khách + hóa đơn // Nhập Excel theo mẫu: Nhập hàng / Xuất kho / Bảng lương
+require('./formulanote').mount(app); // Ghi công thức: nhân viên tự ghi (không thấy giá) + ảnh
 // Bảng lương: nhập từ Excel (Kiểm tra → Nhập, có thể chốt luôn)
 app.post('/api/payroll/import', OWNER, xlsxUpload.single('file'), async (req, res) => {
   if (!req.file) throw bad('Chưa chọn file Excel');

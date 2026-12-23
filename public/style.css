@@ -482,3 +482,9 @@ details.fin-warn summary{cursor:pointer}
 .q-ok{background:#2e7d4f}.q-part{background:#e0a800}.q-est{background:#c9c2b8}
 .qual-legend{display:flex;flex-wrap:wrap;gap:4px 16px}.qual-legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:middle}
 table.iss td{vertical-align:top}
+
+/* Ghi công thức */
+.fn-row{display:flex;justify-content:space-between;gap:10px;padding:10px 4px;border-bottom:1px solid var(--line,#eee)}
+.fn-row:last-child{border-bottom:0}
+.fn-pick{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
+.fn-ok .badge{margin:2px 2px 0 0;display:inline-block}

@@ -258,6 +258,7 @@ const PAGES = [
   ['dashboard', 'Tổng quan', 'home', () => true, 'Hằng ngày'],
   ['appointments', 'Lịch hẹn', 'calendar', () => true, 'Hằng ngày'],
   ['pos', 'Thu ngân', 'receipt', () => true, 'Hằng ngày'],
+  ['formula', 'Ghi công thức', 'flask', () => true, 'Hằng ngày'],
   ['chat', 'Chat nội bộ', 'chat', () => true, 'Hằng ngày'],
   ['reminders', 'Nhắc nhở', 'bell', () => true, 'Hằng ngày'],
   ['visits', 'Hóa đơn bán hàng', 'file', () => true, 'Báo cáo'],
@@ -3247,6 +3248,89 @@ VIEWS.sales = async (main) => {
   }));
 };
 
+// ---------- Ghi công thức (Vinh 23/12): nhân viên tự ghi công thức từng đầu hóa chất – KHÔNG thấy giá; chọn tuýp trong kho để app luôn hiểu ----------
+VIEWS.formula = async (main) => {
+  const scope = S.params.scope || 'day', only = S.params.only || 'todo', mine = S.params.mine === '1';
+  if (!S.materials) S.materials = await api('/materials').catch(() => []);
+  const r = await api('/formula-todo?scope=' + scope);
+  const todoN = r.rows.filter((x) => !x.has_formula).length;
+  let rows = r.rows.filter((x) => (only === 'todo' ? !x.has_formula : true) && (!mine || x.mine));
+  const P = (o) => go('formula', { scope, only, mine: mine ? '1' : '', ...o });
+  main.innerHTML = header('Ghi công thức', 'Ghi lượng thuốc từng đầu hóa chất. App tự tính giá cốt (chỉ Lãnh đạo xem giá).') + `
+    <div class="card">
+      <div class="tabs" style="margin-bottom:8px">${[['day', 'Hôm nay'], ['week', '7 ngày'], ['month', 'Tháng này']].map(([k, l]) => `<button data-sc="${k}" class="${k === scope ? 'active' : ''}">${l}</button>`).join('')}</div>
+      <div class="row" style="gap:6px;flex-wrap:wrap">
+        <button class="btn sm ${only === 'todo' ? 'primary' : ''}" data-only="todo">Chưa ghi (${todoN})</button>
+        <button class="btn sm ${only === 'all' ? 'primary' : ''}" data-only="all">Tất cả (${r.rows.length})</button>
+        <label class="small" style="display:flex;align-items:center;gap:4px;margin-left:auto"><input type="checkbox" id="fnMine" ${mine ? 'checked' : ''} style="width:auto"> Chỉ khách tôi làm</label>
+      </div>
+      <div class="fn-list" style="margin-top:10px">${rows.length ? rows.map((x) => `<div class="fn-row click" data-v="${x.id}">
+          <div><b>${esc(x.customer)}</b> <span class="small muted">${scope === 'day' ? esc(x.time || '') : dmy(x.date).slice(0, 5) + ' ' + esc(x.time || '')} · ${esc(x.staff || '')}${x.assistant ? ' + ' + esc(x.assistant) : ''}</span>
+            <div class="small muted">${esc(x.services || '')}</div>
+            ${x.has_formula ? `<div class="small">${esc(x.formula).slice(0, 120)}</div>` : ''}</div>
+          <div class="nowrap" style="text-align:right">${x.has_formula ? '<span class="badge ok">Đã ghi</span>' : '<span class="badge warn">Chưa ghi</span>'}${x.photos ? `<div class="small muted">${x.photos} ảnh</div>` : ''}</div></div>`).join('')
+        : `<div class="empty small">${only === 'todo' ? 'Đã ghi đủ công thức. Cảm ơn bạn!' : 'Chưa có đầu hóa chất nào.'}</div>`}</div>
+    </div>`;
+  $$('[data-sc]', main).forEach((b) => (b.onclick = () => P({ scope: b.dataset.sc })));
+  $$('[data-only]', main).forEach((b) => (b.onclick = () => P({ only: b.dataset.only })));
+  $('#fnMine').onchange = (e) => P({ mine: e.target.checked ? '1' : '' });
+  $$('[data-v]', main).forEach((el) => (el.onclick = () => formulaNote(r.rows.find((x) => x.id === Number(el.dataset.v)), () => VIEWS.formula(main))));
+};
+function formulaNote(v, after) {
+  const mats = (S.materials || []).filter((m) => m.kind !== 'retail' && m.active !== 0);
+  const tokenOf = (m) => String(m.formula_keys || '').split(',').map((x) => x.trim()).filter(Boolean)[0] || m.code || m.name;
+  let files = [];
+  openModal('Công thức · ' + v.customer, `<form id="fnf">
+    <div class="small muted" style="margin-bottom:8px">${dmy(v.date)} ${esc(v.time || '')} · ${esc(v.services || '')} · ${esc(v.staff || '')}</div>
+    ${v.cformula && v.cformula !== v.formula ? `<div class="debt-note" style="padding:6px 8px;border-radius:8px;margin-bottom:8px">Lần trước: <b>${esc(v.cformula)}</b> <button type="button" class="btn sm" id="fnReuse">Dùng lại</button></div>` : ''}
+    <label>Chọn tuýp / màu trong kho</label>
+    <input id="fnSearch" placeholder="Gõ tên màu, mã… (vd 9nb, graypearl, oxi 20)" autocomplete="off">
+    <div id="fnPick" class="fn-pick"></div>
+    <div id="fnAdd" class="row" style="gap:6px;margin:6px 0;display:none"></div>
+    <label style="margin-top:8px">Công thức</label>
+    <textarea name="formula" rows="4" placeholder="VD: 9nb 30g + 9graypearl 15g, oxi 20 (ghi lượng g/ml từng màu)">${esc(v.formula || '')}</textarea>
+    <div id="fnPrev" class="small" style="margin-top:6px"></div>
+    <label style="margin-top:8px">Kết quả / lưu ý (không bắt buộc)</label>
+    <input name="result" value="${esc(v.result || '')}" placeholder="VD: lên màu đẹp, chân hơi ấm">
+    <label style="margin-top:8px">Ảnh (bát màu, tờ ghi, tóc sau làm)</label>
+    <input type="file" id="fnFiles" accept="image/*" multiple>
+    <div class="small muted">${v.photos ? v.photos + ' ảnh đã lưu · ' : ''}Ảnh lưu vào hồ sơ khách, gắn với lượt này.</div>
+    <div class="err"></div>
+    <div class="row" style="margin-top:10px;justify-content:flex-end"><button class="btn primary">Lưu công thức</button></div></form>`);
+  const f = $('#fnf'), ta = f.formula;
+  const prev = () => {
+    const t = ta.value.trim();
+    if (!t) { $('#fnPrev').innerHTML = ''; return; }
+    const p = window.parseFormula(t, mats);
+    $('#fnPrev').innerHTML = (p.lines.length ? `<div class="fn-ok">${p.lines.map((l) => `<span class="badge ok">${esc(l.name)} · ${l.amt}${esc(l.unit || '')}${l.guessed ? ' (đoán)' : ''}</span>`).join(' ')}</div>` : '')
+      + (p.unknown.length ? `<div class="bad-t" style="margin-top:4px">App chưa hiểu: <b>${p.unknown.map(esc).join(', ')}</b> → chọn tuýp ở ô trên thay cho chữ này</div>` : '')
+      + (p.warn.length ? `<div class="warn-t">${p.warn.map(esc).join('<br>')}</div>` : '')
+      + (!p.lines.length && !p.unknown.length ? '<div class="muted">Chưa thấy lượng (g/ml). Ghi số lượng sau từng màu.</div>' : '');
+  };
+  ta.oninput = prev; prev();
+  if ($('#fnReuse')) $('#fnReuse').onclick = () => { ta.value = v.cformula; prev(); };
+  const addBox = $('#fnAdd');
+  const pickMat = (m) => {
+    const unit = m.size_unit || 'g';
+    addBox.style.display = 'flex';
+    addBox.innerHTML = `<span style="flex:1;align-self:center"><b>${esc(m.name)}</b></span><input id="fnAmt" inputmode="decimal" placeholder="Lượng" style="width:90px"><span style="align-self:center">${esc(unit)}</span><button type="button" class="btn sm primary" id="fnOk">Thêm</button>`;
+    const amt = $('#fnAmt'); amt.focus();
+    const ok = () => { const n = String(amt.value).replace(',', '.').trim(); if (!(Number(n) > 0)) return toast('Nhập lượng'); ta.value = (ta.value.trim() ? ta.value.trim() + ' + ' : '') + `${tokenOf(m)} ${n}${unit}`; addBox.style.display = 'none'; $('#fnSearch').value = ''; $('#fnPick').innerHTML = ''; prev(); };
+    $('#fnOk').onclick = ok; amt.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); ok(); } };
+  };
+  $('#fnSearch').oninput = (e) => {
+    const q = fold(e.target.value.trim());
+    const L = q ? mats.filter((m) => fold(m.name + ' ' + (m.formula_keys || '') + ' ' + (m.code || '')).includes(q)).slice(0, 8) : [];
+    $('#fnPick').innerHTML = L.map((m) => `<button type="button" class="btn sm" data-fm="${m.id}">${esc(m.name)}</button>`).join(' ') || (q ? '<span class="small muted">Không thấy trong kho</span>' : '');
+    $$('[data-fm]', $('#fnPick')).forEach((b) => (b.onclick = () => pickMat(mats.find((m) => m.id === Number(b.dataset.fm)))));
+  };
+  $('#fnFiles').onchange = (e) => { files = [...e.target.files]; };
+  f.onsubmit = (e) => { e.preventDefault(); guard($('button.primary', f), async () => {
+    await api(`/visits/${v.id}/formula`, { method: 'POST', body: { formula: ta.value, result: f.result.value } });
+    if (files.length) await uploadPhotos(v.customer_id, files, 'other', v.id);
+    closeModal(); toast('Đã lưu công thức'); if (after) after();
+  }); };
+}
 // ---------- Chia tip chung theo tháng ----------
 // ---------- Bảng lương (chỉ Lãnh đạo) ----------
 VIEWS.finance = async (main) => {
