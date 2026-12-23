@@ -601,6 +601,34 @@ test('tự trừ kho theo công thức thợ ghi (lượt chưa ghi hóa chất)
   assert.equal(stock(), 1.25);
 });
 
+test('giá cốt: chữ công thức chưa khớp hàng kho → đầu tính thiếu + danh sách cần gắn; gắn mã → tính đủ', async () => {
+  const F = require('../server/finance');
+  const L = require('../server/logic');
+  const o = client(); assert.equal((await o.post('/login', { username: 'vinh', password: 'moi-vinh' })).status, 200);
+  const mid = db.prepare("INSERT INTO materials(name,kind,unit,size,size_unit,formula_keys) VALUES ('Màu QQ','service','Tuýp',100,'g','qqmau')").run().lastInsertRowid;
+  const m2 = db.prepare("INSERT INTO materials(name,kind,unit,size,size_unit) VALUES ('Màu Lạ','service','Tuýp',100,'g')").run().lastInsertRowid;
+  db.prepare("INSERT INTO stock_moves(material_id,date,kind,qty,unit_cost) VALUES (?,?,'in',2,100000)").run(mid, L.addDays(L.today(), -30));
+  db.prepare("INSERT INTO stock_moves(material_id,date,kind,qty,unit_cost) VALUES (?,?,'in',2,200000)").run(m2, L.addDays(L.today(), -30));
+  const chem = db.prepare("SELECT id FROM services WHERE active=1 AND grp='Hóa chất' ORDER BY id LIMIT 1").get();
+  const cid = (await o.post('/customers', { name: 'Khách QQ', phone: '0913777999' })).data.id;
+  const d = L.addDays(L.today(), -2);
+  const duong = db.prepare("SELECT id FROM users WHERE username='duong'").get().id;
+  const v = (await o.post('/visits', { customer_id: cid, date: d, time: '11:00', main_staff_id: duong, payment_method: 'Tiền mặt', items: [{ service_id: chem.id, price: 900000 }] })).data;
+  db.prepare("UPDATE visits SET formula='qqmau 50g + xxlamau 50g' WHERE id=?").run(v.id);
+  let H = F.headCost(d, d, 0.25);
+  let row = H.rows.find((x) => x.id === v.id);
+  assert.equal(row.source, 'Công thức (thiếu)');
+  assert.equal(row.cost, 50000);
+  const it = H.issues.find((x) => x.kind === 'unknown' && /xxlamau/.test(x.label));
+  assert.ok(it && it.heads >= 1, JSON.stringify(H.issues));
+  assert.equal((await o.post('/finance/formula-key', { material_id: m2, key: 'xxlamau' })).status, 200);
+  H = F.headCost(d, d, 0.25);
+  row = H.rows.find((x) => x.id === v.id);
+  assert.equal(row.source, 'Công thức');
+  assert.equal(row.cost, 150000);
+  assert.ok(!H.issues.some((x) => /xxlamau/.test(x.label)));
+});
+
 test('chi: nguồn tiền (quỹ / nhân viên ứng / chủ trả), hoàn ứng, chia tháng vào lãi lỗ', async () => {
   const E = require('../server/expenses');
   const o = client(); assert.equal((await o.post('/login', { username: 'vinh', password: 'moi-vinh' })).status, 200);

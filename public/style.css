@@ -477,3 +477,8 @@ table.fin td.num{white-space:nowrap;vertical-align:top}
 details.fin-warn{border-left:4px solid var(--warn,#e0a800)}
 details.fin-warn summary{cursor:pointer}
 [data-fp][hidden]{display:none!important}
+
+.fin-qual .qual-bar{display:flex;height:12px;border-radius:6px;overflow:hidden;background:var(--line,#eee);margin:6px 0}
+.q-ok{background:#2e7d4f}.q-part{background:#e0a800}.q-est{background:#c9c2b8}
+.qual-legend{display:flex;flex-wrap:wrap;gap:4px 16px}.qual-legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:middle}
+table.iss td{vertical-align:top}

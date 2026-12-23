@@ -25,6 +25,14 @@ function headCost(from, to, rate) {
     FROM visits v JOIN customers c ON c.id=v.customer_id LEFT JOIN users u ON u.id=v.main_staff_id
     WHERE v.status='done' AND v.date BETWEEN ? AND ? AND EXISTS (SELECT 1 FROM visit_items WHERE visit_id=v.id AND grp='Hóa chất')
     ORDER BY v.date, v.time`).all(from, to);
+  const issues = new Map();
+  const addIssue = (kind, label, r, amt, material_id) => {
+    const key = kind + '|' + String(label).trim().toLowerCase();
+    if (!issues.has(key)) issues.set(key, { kind, label: String(label).trim(), material_id: material_id || null, heads: 0, amt: 0, visits: [] });
+    const it = issues.get(key);
+    if (!it.visits.some((x) => x.id === r.id)) { it.heads++; it.visits.push({ id: r.id, code: r.code, date: r.date, customer: r.customer }); }
+    it.amt += amt || 0;
+  };
   const out = rows.map((v) => {
     const r = { id: v.id, code: v.code, date: v.date, time: v.time, customer: v.customer, staff: v.staff, services: v.svc, price: v.chem || 0, lines: [], unknown: [] };
     if (v.used > 0) { r.cost = Math.round(v.used); r.source = 'Xuất kho'; return r; }
@@ -34,20 +42,31 @@ function headCost(from, to, rate) {
       const p = parseFormula(text, mats);
       r.lines = p.lines.map((l) => { const m = byId.get(l.material_id); return { name: l.name, amt: l.amt, unit: l.unit, cost: Math.round((m && m.size ? l.amt / m.size : l.amt) * ac(l.material_id)) }; });
       r.unknown = p.unknown;
+      // Vinh 23/12: chữ trong công thức chưa khớp hàng kho / hàng chưa có dung tích / chưa có giá nhập → đầu đó tính THIẾU
+      for (const u of p.unknownKeys || []) addIssue(u.oxi ? 'oxi' : 'unknown', u.oxi ? u.label : u.label, r, u.amt);
+      for (const w of p.warn || []) addIssue('nosize', w.split(':')[0], r);
+      for (const l of p.lines) if (!ac(l.material_id)) addIssue('nocost', l.name, r, l.amt, l.material_id);
+      r.lines.forEach((l, i) => { if (p.lines[i] && p.lines[i].guessed) l.guessed = true; });
+      r.partial = !!((p.unknownKeys || []).length || (p.warn || []).length || p.lines.some((l) => !ac(l.material_id)));
       const c = r.lines.reduce((s, l) => s + l.cost, 0);
-      if (c > 0) { r.cost = c; r.source = 'Công thức'; r.formula = text; return r; }
+      if (c > 0) { r.cost = c; r.source = r.partial ? 'Công thức (thiếu)' : 'Công thức'; r.formula = text; return r; }
+      r.formula = text;
     }
     r.cost = Math.round(r.price * rate); r.source = 'Ước tính';
     return r;
   });
   const sum = (a, k) => a.reduce((s, x) => s + (x[k] || 0), 0);
-  const real = out.filter((x) => x.source !== 'Ước tính');
+  const real = out.filter((x) => x.source === 'Xuất kho' || x.source === 'Công thức');
+  const iss = [...issues.values()].sort((a, b) => b.heads - a.heads || b.amt - a.amt);
   return {
     rows: out, heads: out.length, cost: sum(out, 'cost'), price: sum(out, 'price'),
     avg_cost: out.length ? Math.round(sum(out, 'cost') / out.length) : 0,
     real_heads: real.length, real_avg_cost: real.length ? Math.round(sum(real, 'cost') / real.length) : 0,
     real_pct: sum(real, 'price') ? sum(real, 'cost') / sum(real, 'price') : 0,
     by_source: out.reduce((m, x) => ((m[x.source] = (m[x.source] || 0) + 1), m), {}),
+    full_heads: real.length, partial_heads: out.filter((x) => x.source === 'Công thức (thiếu)').length,
+    est_heads: out.filter((x) => x.source === 'Ước tính').length, no_formula: out.filter((x) => x.source === 'Ước tính' && !x.formula).length,
+    issues: iss,
   };
 }
 
@@ -284,6 +303,17 @@ function mount(app, { OWNER }) {
     res.json({ ok: true });
   });
   // Khoản chi riêng của 1 tháng (vd điện nước tháng này, sửa máy, quảng cáo…)
+  // Gắn chữ thợ hay viết trong công thức vào 1 hàng kho (thêm vào "mã viết trong công thức") → tính lại giá cốt
+  app.post('/api/finance/formula-key', OWNER, (req, res) => {
+    const id = Number(req.body.material_id), key = String(req.body.key || '').trim();
+    const m = db.prepare('SELECT id, name, formula_keys FROM materials WHERE id=?').get(id);
+    if (!m || key.length < 2) return res.status(400).json({ error: 'Chọn hàng kho và mã (ít nhất 2 ký tự)' });
+    const keys = String(m.formula_keys || '').split(',').map((x) => x.trim()).filter(Boolean);
+    if (!keys.some((k) => k.toLowerCase() === key.toLowerCase())) keys.push(key);
+    db.prepare('UPDATE materials SET formula_keys=? WHERE id=?').run(keys.join(', '), id);
+    try { require('./stock').syncFormulaUse(true); } catch (e) { /* tính lại khi mở báo cáo */ }
+    res.json({ ok: true, name: m.name, formula_keys: keys.join(', ') });
+  });
   app.post('/api/finance/items', OWNER, (req, res) => {
     const b = req.body || {};
     if (!isMonth(b.month)) throw bad('Tháng không hợp lệ');
