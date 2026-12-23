@@ -3400,7 +3400,7 @@ VIEWS.payroll = async (main) => {
   const shift = (n) => { const [y, m] = month.split('-').map(Number); const d = new Date(Date.UTC(y, m - 1 + n, 1)); return d.toISOString().slice(0, 7); };
   const T = r.totals;
   main.innerHTML = header('💰 Bảng lương', 'Chỉ tài khoản Lãnh đạo thấy trang này. Hoa hồng, phụ thu, thẻ, tip lấy thẳng từ hóa đơn.',
-    `<button class="btn" id="pxl">📥 Xuất Excel</button>${r.locked ? '' : '<button class="btn" id="pimp">📤 Nhập từ Excel</button>'}${r.locked ? '<button class="btn" id="unlock">🔓 Mở chốt</button>' : '<button class="btn primary" id="lock">🔒 Chốt lương tháng</button>'}`) +
+    `<button class="btn" id="pxl">📥 Xuất Excel</button>${r.locked ? '' : '<button class="btn" id="pimp2">📤 Nhập từ Excel</button><button class="btn" id="pimp">Nhập file lương cũ</button>'}${r.locked ? '<button class="btn" id="unlock">🔓 Mở chốt</button>' : '<button class="btn primary" id="lock">🔒 Chốt lương tháng</button>'}`) +
     `<div class="card"><div class="row"><button class="btn sm" id="pm">‹</button><input type="month" id="mo" value="${month}" style="width:auto"><button class="btn sm" id="nm">›</button>
       ${r.locked ? `<span class="badge ok">Đã chốt ${esc(r.locked.at)}${r.locked.by ? ' · ' + esc(r.locked.by) : ''}</span><span class="small muted">Số liệu giữ nguyên như lúc chốt, sửa hóa đơn không làm đổi.</span>` : '<span class="small muted">Chưa chốt: số tự cập nhật theo hóa đơn. Cuối tháng kiểm tra xong thì bấm Chốt.</span>'}</div></div>
     <div class="grid kpis"><div class="kpi"><div class="l">Tổng thực nhận</div><div class="v">${money(T.net)}</div><div class="s">${r.rows.length} người</div></div>
@@ -3415,6 +3415,7 @@ VIEWS.payroll = async (main) => {
       <div class="small muted" style="margin-top:8px">Hoa hồng = HH dịch vụ tự làm + HH phụ + HH bán thẻ + phần phụ thu. Thưởng DS tính trên <b>DS tính thưởng</b> (không tính thẻ tri ân, khách ưu đãi đặc biệt). Ngày công lấy theo trang Chấm công; chưa chấm thì lấy công chuẩn trừ ngày off đã duyệt; bạn sửa tay được ở phiếu.</div></div>`;
   const go2 = (m) => go('payroll', { month: m });
   $('#pm').onclick = () => go2(shift(-1)); $('#nm').onclick = () => go2(shift(1)); $('#mo').onchange = (e) => e.target.value && go2(e.target.value);
+  if ($('#pimp2')) $('#pimp2').onclick = () => go('excel', { tpl: 'payroll', month });
   if ($('#pimp')) $('#pimp').onclick = () => {
     openModal('📤 Nhập bảng lương từ Excel · tháng ' + month, `<form id="pif"><div class="small muted">File có tab <b>"Nhập Bảng lương"</b>: cột A là khoản, mỗi nhân viên 1 cột (Lương cứng, Công chuẩn, Công, Phụ cấp, Cộng khác, Hoa hồng, Tip, TỔNG THU NHẬP, Đã trả tip, CÒN PHẢI TRẢ).
       App đặt lương cứng/phụ cấp/công như file, tắt KPI/bù sàn/bậc thưởng, rồi tự ghi <b>Cộng/Trừ khác</b> để tổng thu nhập đúng bằng file; tip đã trả ghi vào <b>Ứng lương</b>.</div>
@@ -3629,9 +3630,79 @@ function showImport(r, sel) {
         ${s.matched_by_name.length ? `<details class="small"><summary>${s.matched_by_name.length} khách ghép theo TÊN — nên kiểm tra</summary>${s.matched_by_name.map(esc).join(', ')}</details>` : ''}
         ${s.warnings.map((w) => `<div class="small" style="color:var(--warn)">⚠ ${esc(w)}</div>`).join('')}</div>`;
 }
+// Nhập Excel THEO MẪU – 1 quy trình cho mọi loại: Tải mẫu → điền → Kiểm tra → Nhập
+const TPL_TYPES = () => [['purchase', 'Nhập hàng', isOwner()], ['stockout', 'Xuất kho', true], ['payroll', 'Bảng lương', isOwner()], ['attendance', 'Chấm công', true]].filter((t) => t[2]);
+function tplCard() {
+  const t = S.params.tpl && TPL_TYPES().some((x) => x[0] === S.params.tpl) ? S.params.tpl : TPL_TYPES()[0][0];
+  const help = {
+    purchase: 'Ghi: ngày, số phiếu, NCC, tên hàng, số lượng, giá nhập, chiết khấu, đã trả NCC. <b>App tự ra:</b> tồn kho, giá vốn, nợ NCC, dòng tiền.',
+    stockout: 'Ghi: ngày, tên hàng, số lượng, lý do (hỏng, tặng, trả NCC…). <b>App tự ra:</b> tồn còn lại, giá vốn hàng xuất.',
+    payroll: 'Ghi: ngày công, KPI, số lỗi, ứng lương, cộng/trừ khác. <b>App tự ra:</b> doanh số, hoa hồng, tip, lương cứng, thực nhận.',
+    attendance: 'Chấm công đã có mẫu riêng: trang Chấm công › Xuất Excel (lấy mẫu) → điền giờ → Nhập Excel → Kiểm tra → Nhập.',
+  }[t];
+  return `<div class="card" id="tplCard"><h3>Nhập dữ liệu theo mẫu</h3>
+    <div class="tabs">${TPL_TYPES().map(([k, l]) => `<button data-tpl="${k}" class="${k === t ? 'active' : ''}">${l}</button>`).join('')}</div>
+    <div class="small muted" style="margin:8px 0">${help}</div>
+    ${t === 'attendance' ? `<button class="btn primary" id="tplAtt">Mở Chấm công</button>` : `
+    <div class="tpl-steps">
+      <div class="tpl-step"><b>1</b> <span>Tải mẫu</span>${t === 'payroll' ? `<input type="month" id="tplMonth" value="${S.params.month || S.today.slice(0, 7)}" style="width:auto">` : ''}<button class="btn" id="tplDl">Tải file mẫu</button></div>
+      <div class="tpl-step"><b>2</b> <span>Điền vào file (ô vàng bắt buộc)</span></div>
+      <div class="tpl-step"><b>3</b> <span>Tải lên</span><input type="file" id="tplFile" accept=".xlsx" style="max-width:260px"><button class="btn" id="tplChk">Kiểm tra</button></div>
+      <div class="tpl-step"><b>4</b> <span>Nhập</span><button class="btn primary" id="tplGo" disabled>Nhập</button></div>
+    </div>
+    <div class="err" id="tplErr"></div><div id="tplRes"></div>`}</div>`;
+}
+function tplShow(r) {
+  const s = r.summary;
+  const extra = r.type === 'purchase' ? (r.applied ? ` · ${s.purchases} phiếu, ${money(s.amount)}${s.owe ? `, nợ NCC ${money(s.owe)}` : ''}${s.new_items ? `, ${s.new_items} hàng mới` : ''}` : '')
+    : r.type === 'stockout' ? (r.applied ? ` · giá vốn ${money(s.cost)}` : '')
+    : r.type === 'payroll' ? ` · tổng thực nhận ${money(s.net)}` : '';
+  const head = r.applied ? `<b>Đã nhập ${s.ok} dòng</b>${extra}` : `<b>${s.ok} dòng đúng</b>${s.error ? ` · <span style="color:var(--danger)">${s.error} dòng lỗi (sẽ bỏ qua)</span>` : ''}${s.skip ? ` · ${s.skip} dòng bỏ qua` : ''}${extra} · <span class="muted">chưa lưu</span>`;
+  const row = (x) => {
+    const st = x.errs.length ? 'bad' : x.skip ? 'skip' : 'ok';
+    const why = x.errs.length ? x.errs.join('; ') : x.skip || '';
+    return `<tr class="tpl-${st}"><td>${x.row}</td><td>${esc(x.text || '')}${x.warns.length ? `<div class="small" style="color:var(--warn)">${x.warns.map(esc).join(' · ')}</div>` : ''}</td>
+      <td>${st === 'ok' ? '✓' : st === 'bad' ? '✗' : '–'} ${esc(why)}${x.after ? `<div class="small muted">${esc(x.after)}</div>` : ''}</td></tr>`;
+  };
+  return `<div style="margin-top:10px">${head}</div><div class="table-wrap" style="max-height:420px;overflow:auto;margin-top:6px"><table class="tpl-table"><thead><tr><th>Dòng</th><th>Nội dung</th><th>Kết quả</th></tr></thead>
+    <tbody>${r.rows.map(row).join('')}</tbody></table></div>`;
+}
+function tplBind() {
+  $$('[data-tpl]').forEach((b) => (b.onclick = () => go('excel', { tpl: b.dataset.tpl })));
+  if ($('#tplAtt')) { $('#tplAtt').onclick = () => go('attendance'); return; }
+  const t = $('[data-tpl].active').dataset.tpl;
+  const month = () => ($('#tplMonth') ? $('#tplMonth').value : '');
+  $('#tplDl').onclick = () => guard($('#tplDl'), async () => {
+    const res = await api(`/xltpl/${t}?month=${month()}`, { raw: true });
+    if (!res.ok) { const j = await res.json().catch(() => ({})); throw new Error(j.error || 'Không tải được mẫu'); }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(await res.blob());
+    a.download = `Mau-${$('[data-tpl].active').textContent.replace(/\s+/g, '-')}${month() ? '-' + month() : ''}.xlsx`; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  });
+  const send = async (dry) => {
+    $('#tplErr').textContent = '';
+    const f = $('#tplFile').files[0];
+    if (!f) { $('#tplErr').textContent = 'Chọn file đã điền'; return null; }
+    const fd = new FormData(); fd.append('file', f); fd.append('dry_run', dry ? '1' : '0'); if (month()) fd.append('month', month());
+    try { return await api('/xltpl/' + t, { method: 'POST', body: fd }); } catch (e) { $('#tplErr').textContent = e.message; $('#tplRes').innerHTML = ''; return null; }
+  };
+  $('#tplFile').onchange = () => { $('#tplGo').disabled = true; $('#tplRes').innerHTML = ''; };
+  $('#tplChk').onclick = () => guard($('#tplChk'), async () => {
+    const r = await send(true); if (!r) return;
+    $('#tplRes').innerHTML = tplShow(r);
+    $('#tplGo').disabled = !r.summary.ok;
+    $('#tplGo').textContent = r.summary.ok ? `Nhập ${r.summary.ok} dòng` : 'Nhập';
+  });
+  $('#tplGo').onclick = () => guard($('#tplGo'), async () => {
+    const r = await send(false); if (!r) return;
+    $('#tplRes').innerHTML = tplShow(r); $('#tplGo').disabled = true; $('#tplGo').textContent = 'Đã nhập';
+    toast(`Đã nhập ${r.summary.ok} dòng`);
+    if (t !== 'payroll') S.materials = await api('/materials').catch(() => S.materials);
+  });
+}
 VIEWS.excel = async (main) => {
   const gs = await api('/gsync').catch(() => null);
-  main.innerHTML = header('Nhập / Xuất Excel') + (gs ? `<div class="card" id="gsCard"><h3>🔄 Đồng bộ sổ đặt lịch từ Google Sheet</h3>
+  main.innerHTML = header('Nhập / Xuất Excel') + tplCard() + (gs ? `<div class="card" id="gsCard"><h3>🔄 Đồng bộ sổ đặt lịch từ Google Sheet</h3>
       <div class="small muted">Dán link Google Sheet "Đặt lịch – Ghi sổ tiền" một lần. Sheet cần chia sẻ <b>"Bất kỳ ai có đường liên kết – Người xem"</b>.
       Máy chủ tự lấy số liệu mỗi ${gs.every_min} phút (lịch hẹn, tiền từ 01/11, tip, khoản chi quỹ, thẻ tri ân) — không cần tải file về.</div>
       <label>Link Google Sheet</label><input id="gsUrl" placeholder="https://docs.google.com/spreadsheets/d/…" value="${esc(gs.url)}">
@@ -3640,7 +3711,7 @@ VIEWS.excel = async (main) => {
         ${gs.last_error ? `<div style="color:var(--warn)">⚠ Lần trước lỗi: ${esc(gs.last_error)}</div>` : ''}</div>
       <div class="err"></div><div class="row" style="margin-top:12px"><button class="btn" id="gsSave">Lưu link</button><button class="btn" id="gsPrev">Xem trước</button><button class="btn primary" id="gsRun">🔄 Đồng bộ ngay</button></div>
       <div id="gsRes"></div></div>` : '') + `<div class="grid two">
-    <div class="card"><h3>📥 Nhập từ Excel</h3>
+    <details class="card"><summary><h3 style="display:inline">Tải sổ cũ</h3> <span class="small muted">file chi phí, sổ đặt lịch, Nhật ký, CRM cũ</span></summary>
       <div class="small" style="background:#fff7e0;border-radius:8px;padding:8px;margin-bottom:6px">🧴 <b>Nhập hàng mỹ phẩm từ file chi phí:</b> chọn file <i>theo-doi-chi-phi…xlsx</i> → bấm <b>Xem trước</b> (chưa lưu) → thấy đúng thì bấm <b>Nhập vào hệ thống</b>. Tải lại nhiều lần không bị trùng.</div>
       <div class="small muted">Nhận các mẫu: <b>Salon Nếp – Nhật ký</b> (khách, nhật ký dịch vụ, danh mục), <b>CRM Nếp Hair</b> (CRM Khách, lịch hẹn đã đặt), <b>Sổ đặt lịch</b> (tab Tháng 10, Tháng 11… + Quản lý Thẻ 1Tr) , <b>sổ nhập mỹ phẩm/hóa chất</b> (file theo dõi chi phí, tab "Nhập mỹ phẩm" → vào Kho) và file <b>xuất từ phần mềm này</b>.
       Khách trùng được ghép theo mã cũ → SĐT → tên. Nhập lại cùng file không bị nhân đôi.</div>
@@ -3650,10 +3721,11 @@ VIEWS.excel = async (main) => {
       ${isOwner() ? `<label style="display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" name="update_past"> 🔓 Cập nhật lại cả lượt đã có trong máy theo sổ (ghi đè tiền/dịch vụ). Bình thường để TẮT: lượt đã nhập bị khóa, đồng bộ không làm doanh số nhảy.</label>` : ''}
       <div class="small muted">Không nên tick nếu đã nhập file Nhật ký: 2 file ghi cùng các lượt 25/10–6/11 → doanh số bị cộng 2 lần (đã có chặn trùng theo khách + ngày).</div>
       <div class="err"></div><div class="row" style="margin-top:12px"><button class="btn" data-mode="1">Xem trước</button><button class="btn primary" data-mode="0">Nhập vào hệ thống</button></div></form>
-      <div id="impRes"></div></div>
+      <div id="impRes"></div></details>
     <div class="card"><h3>📤 Xuất ra Excel</h3><div class="small muted">Gồm các tab: Khách hàng, Lượt làm, Lịch hẹn, Thẻ trả trước, Dịch vụ.</div>
       <label>Lượt làm từ ngày</label><input type="date" id="ef" value="${S.today.slice(0, 8)}01"><label>đến ngày</label><input type="date" id="et" value="${S.today}">
       <div class="row" style="margin-top:12px"><button class="btn primary" id="exp">Tải file Excel</button><button class="btn" id="expAll">Xuất toàn bộ</button></div></div></div>`;
+  tplBind();
   $$('#imp [data-mode]').forEach((b) => (b.onclick = (e) => {
     e.preventDefault();
     const f = $('#imp');
