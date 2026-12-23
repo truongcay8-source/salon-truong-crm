@@ -197,27 +197,67 @@ function renderChangePw(forced) {
 }
 async function logout() { await api('/logout', { method: 'POST' }).catch(() => {}); S.me = null; renderLogin(); }
 
+// Biểu tượng menu nét đơn trắng đen (Vinh 23/12: không dùng emoji màu, trông chuyên nghiệp như app điện thoại)
+const ICON_PATHS = {
+  home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h5v-6h4v6h5V9.5"/>',
+  calendar: '<rect x="3" y="4.5" width="18" height="16.5" rx="2"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4"/>',
+  receipt: '<path d="M6 2.5h12v19l-3-2-3 2-3-2-3 2z"/><path d="M9 7.5h6M9 11.5h6M9 15.5h4"/>',
+  chat: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-4.6A8 8 0 1 1 21 12z"/>',
+  bell: '<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 21h4"/>',
+  file: '<path d="M14 2.5H6.5A1.5 1.5 0 0 0 5 4v16a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 20V7.5z"/><path d="M14 2.5v5h5M8.5 13h7M8.5 17h7"/>',
+  bar: '<path d="M4 20.5h16"/><path d="M7 17v-6M12 17V6M17 17v-9"/>',
+  trend: '<path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+  card: '<rect x="2.5" y="5" width="19" height="14" rx="2"/><path d="M2.5 10h19M6 15h4"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
+  gift: '<rect x="3" y="8" width="18" height="4" rx="1"/><path d="M5 12v9h14v-9M12 8v13"/><path d="M12 8C10 4 6.5 4.5 7.5 7c.4 1 4.5 1 4.5 1s4.1 0 4.5-1c1-2.5-2.5-3-4.5 1"/>',
+  wallet: '<path d="M19 7V5.5A1.5 1.5 0 0 0 17.5 4h-12A2.5 2.5 0 0 0 3 6.5v11A2.5 2.5 0 0 0 5.5 20h14a1.5 1.5 0 0 0 1.5-1.5v-10A1.5 1.5 0 0 0 19.5 7H5.5A2.5 2.5 0 0 1 3 4.5"/><circle cx="16.5" cy="13.5" r="1"/>',
+  box: '<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/>',
+  cash: '<rect x="2.5" y="6" width="19" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 9.5v5M18 9.5v5"/>',
+  swap: '<path d="M7 4 3 8l4 4"/><path d="M3 8h14M17 20l4-4-4-4"/><path d="M21 16H7"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 0 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 0 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 0 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 0 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+  menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  key: '<circle cx="8" cy="15" r="4"/><path d="m10.8 12.2 8.7-8.7M16 6l3 3M14 8l2 2"/>',
+  logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5M21 12H9"/>',
+};
+const ico = (k) => `<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_PATHS[k] || ''}</svg>`;
+// Emoji còn lại trong nội dung → hiển thị trắng đen (không đổi chữ, chỉ bọc span.emo)
+const EMO_RE = /(\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic}|[\u{1F3FB}-\u{1F3FF}])*)/gu;
+function monoEmoji(root) {
+  const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (!n.parentElement || n.parentElement.closest('textarea,script,style,.emo,svg') || !/\p{Extended_Pictographic}/u.test(n.nodeValue) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT) });
+  const list = []; while (w.nextNode()) list.push(w.currentNode);
+  for (const n of list) {
+    const span = document.createElement('span');
+    span.innerHTML = n.nodeValue.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])).replace(EMO_RE, '<span class="emo">$1</span>');
+    n.replaceWith(...span.childNodes);
+  }
+}
+new MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) { if (n.nodeType === 1) monoEmoji(n); else if (n.nodeType === 3 && n.parentElement) monoEmoji(n.parentElement); } })
+  .observe(document.documentElement, { childList: true, subtree: true });
+
 // ---------- Khung ứng dụng ----------
 // Menu chia nhóm (Vinh 26/11: báo cáo ra báo cáo, kho ra kho, nhân viên ra nhân viên, khách ra khách)
 const PAGES = [
-  ['dashboard', 'Tổng quan', '🏠', () => true, 'Hằng ngày'],
-  ['appointments', 'Lịch hẹn', '📅', () => true, 'Hằng ngày'],
-  ['pos', 'Thu ngân', '🧾', () => true, 'Hằng ngày'],
-  ['chat', 'Chat nội bộ', '💬', () => true, 'Hằng ngày'],
-  ['reminders', 'Nhắc nhở', '🔔', () => true, 'Hằng ngày'],
-  ['visits', 'Hóa đơn bán hàng', '📄', () => true, 'Báo cáo'],
-  ['sales', 'Doanh số', '📊', () => true, 'Báo cáo'],
-  ['finance', 'Báo cáo tài chính', '📈', () => isOwner(), 'Báo cáo'],
-  ['customers', 'Khách hàng', '👤', () => true, 'Khách hàng'],
-  ['cards', 'Thẻ trả trước', '💳', () => true, 'Khách hàng'],
-  ['attendance', 'Chấm công', '🕘', () => true, 'Nhân viên'],
-  ['offs', 'Lịch off', '🌴', () => true, 'Nhân viên'],
-  ['tips', 'Chia tip', '💵', () => true, 'Nhân viên'],
-  ['payroll', 'Bảng lương', '💰', () => isOwner(), 'Nhân viên'],
-  ['stock', 'Kho hàng', '🧪', () => isMgr() || S.me.stock_view, 'Kho & chi tiêu'],
-  ['expenses', 'Chi & quỹ tiền mặt', '💸', () => true, 'Kho & chi tiêu'],
-  ['excel', 'Nhập / Xuất Excel', '📥', isMgr, 'Hệ thống'],
-  ['settings', 'Cài đặt', '⚙️', () => true, 'Hệ thống'],
+  ['dashboard', 'Tổng quan', 'home', () => true, 'Hằng ngày'],
+  ['appointments', 'Lịch hẹn', 'calendar', () => true, 'Hằng ngày'],
+  ['pos', 'Thu ngân', 'receipt', () => true, 'Hằng ngày'],
+  ['chat', 'Chat nội bộ', 'chat', () => true, 'Hằng ngày'],
+  ['reminders', 'Nhắc nhở', 'bell', () => true, 'Hằng ngày'],
+  ['visits', 'Hóa đơn bán hàng', 'file', () => true, 'Báo cáo'],
+  ['sales', 'Doanh số', 'bar', () => true, 'Báo cáo'],
+  ['finance', 'Báo cáo tài chính', 'trend', () => isOwner(), 'Báo cáo'],
+  ['customers', 'Khách hàng', 'user', () => true, 'Khách hàng'],
+  ['cards', 'Thẻ trả trước', 'card', () => true, 'Khách hàng'],
+  ['attendance', 'Chấm công', 'clock', () => true, 'Nhân viên'],
+  ['offs', 'Lịch off', 'sun', () => true, 'Nhân viên'],
+  ['tips', 'Chia tip', 'gift', () => true, 'Nhân viên'],
+  ['payroll', 'Bảng lương', 'wallet', () => isOwner(), 'Nhân viên'],
+  ['stock', 'Kho hàng', 'box', () => isMgr() || S.me.stock_view, 'Kho & chi tiêu'],
+  ['expenses', 'Chi & quỹ tiền mặt', 'cash', () => true, 'Kho & chi tiêu'],
+  ['excel', 'Nhập / Xuất Excel', 'swap', isMgr, 'Hệ thống'],
+  ['settings', 'Cài đặt', 'gear', () => true, 'Hệ thống'],
 ];
 const NAV_GROUPS = ['Hằng ngày', 'Báo cáo', 'Khách hàng', 'Nhân viên', 'Kho & chi tiêu', 'Hệ thống'];
 const navOpen = () => { try { return JSON.parse(localStorage.getItem('navOpen') || 'null') || ['Hằng ngày']; } catch { return ['Hằng ngày']; } };
@@ -225,7 +265,7 @@ function navHtml(pages, attr = 'data-page') {
   const open = navOpen();
   return NAV_GROUPS.map((g) => { const ps = pages.filter((p) => p[4] === g); if (!ps.length) return '';
     return `<div class="nav-grp ${open.includes(g) ? 'open' : ''}" data-grp="${g}"><button class="nav-grp-h" data-grph="${g}">${g}<span class="chev">▾</span></button><div class="nav-grp-b">
-      ${ps.map((p) => `<button class="nav-btn" ${attr}="${p[0]}"><span>${p[2]}</span>${p[1]}${p[0] === 'reminders' ? '<span class="badge count hidden" data-rc></span>' : ''}${p[0] === 'chat' ? '<span class="badge count hidden" data-cc></span>' : ''}</button>`).join('')}</div></div>`; }).join('');
+      ${ps.map((p) => `<button class="nav-btn" ${attr}="${p[0]}"><span class="nico">${ico(p[2])}</span>${p[1]}${p[0] === 'reminders' ? '<span class="badge count hidden" data-rc></span>' : ''}${p[0] === 'chat' ? '<span class="badge count hidden" data-cc></span>' : ''}</button>`).join('')}</div></div>`; }).join('');
 }
 function navToggle(root) {
   $$('[data-grph]', root).forEach((h) => (h.onclick = () => { const box = h.parentElement; box.classList.toggle('open');
@@ -248,17 +288,17 @@ function shell() {
   const pages = PAGES.filter((p) => p[3]());
   $('#root').innerHTML = `<div class="app">
     <aside class="side"><div class="brand"><div class="logo">N</div><div><b>${esc(S.settings.salon_name)}</b><div class="small muted">CRM</div></div></div>
-      <button class="search-btn" data-search>🔍 Tìm kiếm… <kbd>/</kbd></button>
+      <button class="search-btn" data-search>${ico('search')} Tìm kiếm… <kbd>/</kbd></button>
       <div class="nav-groups">${navHtml(pages)}</div>
       <div class="me"><b>${esc(S.me.full_name)}</b> · ${ROLE[S.me.role]}<div class="row" style="margin-top:8px"><button class="btn sm" id="pwBtn">Đổi mật khẩu</button><button class="btn sm" id="outBtn">Đăng xuất</button></div></div>
     </aside>
-    <div class="mtop"><div class="logo">N</div><b>${esc(S.settings.salon_name)}</b><span class="spacer"></span><button class="mtop-s" data-search aria-label="Tìm kiếm">🔍 Tìm</button></div>
+    <div class="mtop"><div class="logo">N</div><b>${esc(S.settings.salon_name)}</b><span class="spacer"></span><button class="mtop-s" data-search aria-label="Tìm kiếm">${ico('search')} Tìm</button></div>
     <main class="main" id="main"></main>
     <nav class="bottom-nav">${MOBILE.map((k) => {
-      if (k === 'more') return '<button data-page="more"><span class="ico">☰</span>Thêm</button>';
+      if (k === 'more') return `<button data-page="more"><span class="ico">${ico('menu')}</span>Thêm</button>`;
       const p = PAGES.find((x) => x[0] === k);
       const short = { customers: 'Khách', appointments: 'Lịch hẹn', chat: 'Chat' }[k] || p[1];
-      return `<button data-page="${k}"><span class="ico">${p[2]}</span>${short}${k === 'reminders' ? '<span class="badge count hidden" data-rc></span>' : ''}${k === 'chat' ? '<span class="badge count hidden" data-cc></span>' : ''}</button>`;
+      return `<button data-page="${k}"><span class="ico">${ico(p[2])}</span>${short}${k === 'reminders' ? '<span class="badge count hidden" data-rc></span>' : ''}${k === 'chat' ? '<span class="badge count hidden" data-cc></span>' : ''}</button>`;
     }).join('')}</nav><button class="search-fab" data-search aria-label="Tìm kiếm">🔍</button></div>`;
   $$('[data-page]').forEach((b) => (b.onclick = () => go(b.dataset.page)));
   navToggle($('.side'));
@@ -4066,8 +4106,8 @@ async function attSetup(box, reload) {
 }
 
 VIEWS.more = async (main) => {
-  main.innerHTML = header('Thêm') + `<div class="card nav-groups more-nav">${NAV_GROUPS.map((g) => { const ps = PAGES.filter((p) => p[3]() && p[4] === g && !MOBILE.includes(p[0])); return ps.length ? `<div class="nav-grp-h static">${g}</div>${ps.map((p) => `<button class="nav-btn" data-goto="${p[0]}"><span>${p[2]}</span>${p[1]}</button>`).join('')}` : ''; }).join('')}
-    <button class="nav-btn" id="mpw"><span>🔑</span>Đổi mật khẩu</button><button class="nav-btn" id="mlo"><span>🚪</span>Đăng xuất (${esc(S.me.full_name)})</button></div>`;
+  main.innerHTML = header('Thêm') + `<div class="card nav-groups more-nav">${NAV_GROUPS.map((g) => { const ps = PAGES.filter((p) => p[3]() && p[4] === g && !MOBILE.includes(p[0])); return ps.length ? `<div class="nav-grp-h static">${g}</div>${ps.map((p) => `<button class="nav-btn" data-goto="${p[0]}"><span class="nico">${ico(p[2])}</span>${p[1]}</button>`).join('')}` : ''; }).join('')}
+    <button class="nav-btn" id="mpw"><span class="nico">${ico('key')}</span>Đổi mật khẩu</button><button class="nav-btn" id="mlo"><span class="nico">${ico('logout')}</span>Đăng xuất (${esc(S.me.full_name)})</button></div>`;
   $$('[data-goto]', main).forEach((b) => (b.onclick = () => go(b.dataset.goto)));
   $('#mpw').onclick = () => renderChangePw(false); $('#mlo').onclick = logout;
 };

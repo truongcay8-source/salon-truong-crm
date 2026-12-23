@@ -439,3 +439,13 @@ table.fin tr.big td{font-size:1.1em}
 .who-did{margin:4px 0 6px;padding:6px 8px;border-radius:8px;background:var(--soft,#f6f1ea)}
 .who-did:empty{display:none}
 .today-pick{margin-top:6px}.today-pick .chips{margin-top:4px}.today-pick .chip.done{opacity:.55}.cust-edit{margin-top:6px}.cust-edit summary{cursor:pointer}
+
+/* Biểu tượng nét đơn trắng đen (Vinh 23/12) */
+svg.i { width: 1.15em; height: 1.15em; flex: none; vertical-align: -0.2em; }
+.nav-btn .nico { display: inline-flex; color: var(--muted); }
+.nav-btn.active .nico, .nav-btn:hover .nico { color: inherit; }
+.bottom-nav .ico svg.i { width: 22px; height: 22px; }
+.search-btn svg.i, .mtop-s svg.i { margin-right: 4px; }
+/* Emoji còn lại trong nội dung: trắng đen, nhạt nhẹ để không rối mắt */
+.emo { filter: grayscale(1) contrast(1.1); opacity: .85; }
+.btn.primary .emo, .badge .emo { filter: grayscale(1) brightness(1.6); opacity: 1; }
