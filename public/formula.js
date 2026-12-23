@@ -20,7 +20,7 @@
     const ratioM = f.match(/\b1\s*[:/]\s*(\d+(?:[.,]\d+)?)/);
     const ratio = ratioM ? Number(ratioM[1].replace(',', '.')) : 1;
 
-    const colors = [], oxis = [], unknown = [];
+    const colors = [], oxis = [], unknown = [], unknownKeys = [];
     const re = /(\d+(?:[.,]\d+)?)\s*(ml|gr|gam|g)(?![a-z])/g;
     let m, prev = 0;
     while ((m = re.exec(f))) {
@@ -49,13 +49,13 @@
       const s = squash(c.label);
       const hit = keyed.find((x) => s.includes(x.k));
       const mat = hit ? hit.m : /[a-z]/.test(s) && /\d/.test(s) ? def : null;
-      if (mat) add(mat, c.amt, c.label, !hit); else unknown.push(c.label + ' ' + c.amt + 'ml');
+      if (mat) add(mat, c.amt, c.label, !hit); else { unknown.push(c.label + ' ' + c.amt + 'ml'); unknownKeys.push({ label: c.label, amt: c.amt }); }
     }
     for (const o of oxis) {
       const mat = o.vol ? oxiMat(o.vol) : null;
-      if (mat) add(mat, o.amt, o.label + (o.guessed ? ` (= lượng màu × ${ratio})` : ''), o.guessed); else unknown.push(o.label + (o.vol ? ` (chưa có oxi ${o.vol}vol trong kho)` : ''));
+      if (mat) add(mat, o.amt, o.label + (o.guessed ? ` (= lượng màu × ${ratio})` : ''), o.guessed); else { unknown.push(o.label + (o.vol ? ` (chưa có oxi ${o.vol}vol trong kho)` : '')); unknownKeys.push({ label: o.label, amt: o.amt, oxi: o.vol || true }); }
     }
-    return { lines, unknown, warn, ratio };
+    return { lines, unknown, unknownKeys, warn, ratio };
   }
   if (typeof module !== 'undefined' && module.exports) module.exports = { parseFormula, fold };
   else root.parseFormula = parseFormula;

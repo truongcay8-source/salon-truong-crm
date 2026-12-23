@@ -463,3 +463,22 @@ details.card[open] > summary { margin-bottom: 8px; }
 
 .fp-item { border: 1px solid var(--line, #e5e0da); border-radius: 10px; padding: 10px; margin-top: 8px; }
 .fp-item textarea { font-size: 14px; }
+
+/* Báo cáo tài chính gọn (Vinh 23/12) */
+table.fin tr .sub{display:none;margin-top:4px;line-height:1.5}
+table.fin tr.open .sub{display:block}
+table.fin tr.has-sub{cursor:pointer}
+table.fin tr.has-sub:hover td{background:var(--soft,rgba(0,0,0,.03))}
+table.fin .caret{display:inline-block;width:14px;color:var(--muted);font-size:.8em;transition:transform .15s}
+table.fin tr.open .caret{transform:rotate(90deg)}
+table.fin td.num{white-space:nowrap;vertical-align:top}
+.fin-pair{display:grid;grid-template-columns:1fr;gap:12px;align-items:start}
+@media (min-width:1100px){.fin-pair.both{grid-template-columns:1fr 1fr}}
+details.fin-warn{border-left:4px solid var(--warn,#e0a800)}
+details.fin-warn summary{cursor:pointer}
+[data-fp][hidden]{display:none!important}
+
+.fin-qual .qual-bar{display:flex;height:12px;border-radius:6px;overflow:hidden;background:var(--line,#eee);margin:6px 0}
+.q-ok{background:#2e7d4f}.q-part{background:#e0a800}.q-est{background:#c9c2b8}
+.qual-legend{display:flex;flex-wrap:wrap;gap:4px 16px}.qual-legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:middle}
+table.iss td{vertical-align:top}
