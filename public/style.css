@@ -449,3 +449,16 @@ svg.i { width: 1.15em; height: 1.15em; flex: none; vertical-align: -0.2em; }
 /* Emoji còn lại trong nội dung: trắng đen, nhạt nhẹ để không rối mắt */
 .emo { filter: grayscale(1) contrast(1.1); opacity: .85; }
 .btn.primary .emo, .badge .emo { filter: grayscale(1) brightness(1.6); opacity: 1; }
+
+/* Nhập Excel theo mẫu */
+.tpl-steps { display: grid; gap: 8px; margin-top: 4px; }
+.tpl-step { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.tpl-step > b { width: 24px; height: 24px; border-radius: 50%; background: #333; color: #fff; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; flex: none; }
+.tpl-step > span { min-width: 210px; }
+.tpl-table td:first-child { width: 48px; color: #888; }
+.tpl-table tr.tpl-bad td { background: #fdecec; }
+.tpl-table tr.tpl-skip td { color: #888; }
+.tpl-table tr.tpl-ok td:last-child { color: #1a7f37; }
+details.card > summary { cursor: pointer; list-style: none; }
+details.card > summary::-webkit-details-marker { display: none; }
+details.card[open] > summary { margin-bottom: 8px; }
