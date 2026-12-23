@@ -440,6 +440,13 @@ app.delete('/api/customers/:id/family', (req, res) => {
 const famgroup = require('./famgroup');
 // Cả nhà / đi cùng trong ngày: ai cũng xem được (tiền ẩn theo quyền), gắn người nhà cả nhóm, Lãnh đạo chia tiền
 app.get('/api/appointments/:id/group', (req, res) => res.json(famgroup.group(int(req.params.id), req.user)));
+// Vinh 23/12: ô sổ ghi sẵn dịch vụ + tiền ("C Lan uốn 1tr2", "gội 100+ủ lạnh 160") → bấm Thanh toán tự điền dòng dịch vụ + giá
+app.get('/api/appointments/:id/guess-items', (req, res) => {
+  const a = db.prepare('SELECT a.id, a.note, a.pay_note, u.level FROM appointments a LEFT JOIN users u ON u.id=a.staff_id WHERE a.id=?').get(int(req.params.id));
+  if (!a) return res.json({ items: [] });
+  const services = db.prepare('SELECT id, name, price, active, grp FROM services').all();
+  res.json({ ...require('./bookmoney').guessItems(a.note, a.level, services), pay: ['Tiền mặt', 'Chuyển khoản'].includes(a.pay_note) ? a.pay_note : null, unpaid: a.pay_note === 'Chưa thanh toán', note: a.note });
+});
 app.post('/api/appointments/:id/group/link', (req, res) => res.json({ linked: famgroup.linkAll(int(req.params.id), req.user), group: famgroup.group(int(req.params.id), req.user) }));
 app.post('/api/appointments/:id/group/split', OWNER, (req, res) => {
   famgroup.moveAmount(req.body, req.user);

@@ -1853,7 +1853,7 @@ async function visitForm(v = {}, after) {
     <div><label>Ngày</label><input type="date" name="date" value="${v.date || S.today}" ${!isMgr() ? 'readonly' : ''}></div>
     <div><label>Giờ</label><input type="time" name="time" value="${v.time || new Date().toTimeString().slice(0, 5)}"></div>
     <div><label>Người nhận khách *</label><select name="main_staff_id" required>${staffOptions(v.main_staff_id || (!isMgr() ? S.me.id : null))}</select><input type="hidden" name="assistant_id" value=""></div>
-    <div class="full"><label>Dịch vụ – mỗi dòng chọn <b>ai làm chính</b> và <b>ai phụ</b> (hoa hồng tính theo từng dòng)</label><div id="items"></div><div class="small who-did" id="whoDid"></div><div class="row"><div style="flex:1;min-width:200px" id="vSvcS"></div><button type="button" class="btn sm" id="addItem">+ Thêm dòng</button><button type="button" class="btn sm" id="scanItem">📷 Quét SP bán</button></div>
+    <div class="full"><label>Dịch vụ – mỗi dòng chọn <b>ai làm chính</b> và <b>ai phụ</b> (hoa hồng tính theo từng dòng)</label><div id="guessNote" class="small"></div><div id="items"></div><div class="small who-did" id="whoDid"></div><div class="row"><div style="flex:1;min-width:200px" id="vSvcS"></div><button type="button" class="btn sm" id="addItem">+ Thêm dòng</button><button type="button" class="btn sm" id="scanItem">📷 Quét SP bán</button></div>
       ${S.materials.length ? `<div class="prd-box"><input id="vPrdQ" placeholder="🛍 Bán sản phẩm: gõ tên / mã (vd: reuzel, sáp, gel…)" autocomplete="off"><div id="vPrdL" class="prd-list hidden"></div></div>` : ''}</div>
     <div><label>Phụ thu</label><input type="number" name="surcharge" min="0" step="1000" value="${v.surcharge || ''}"></div>
     <div><label>Giảm giá</label><div class="row" style="gap:6px;flex-wrap:nowrap"><input type="number" name="discount" min="0" step="1000" value="${v.discount || ''}" style="flex:1;min-width:0">
@@ -1933,6 +1933,22 @@ async function visitForm(v = {}, after) {
     box.innerHTML = `<div class="qr-pay"><img src="${src}" alt="QR chuyển khoản" loading="lazy"><div><b>Quét để chuyển ${money(amt)}</b><div class="small muted">${esc(q.bank)} · ${esc(q.account)}${q.name ? ' · ' + esc(q.name) : ''}</div><div class="small muted">Khách chuyển xong, kiểm tra tiền về rồi mới bấm Lưu.</div></div></div>`;
   };
   $$('[data-pm]', f).forEach((b) => (b.onclick = () => { f.payment_method.value = b.dataset.pm; if (f.group_pay) f.group_pay.value = ''; $$('[data-pm]', f).forEach((x) => x.classList.toggle('primary', x === b)); qrSync(); }));
+  // Vinh 23/12: ô sổ ghi sẵn dịch vụ + tiền → tự điền dòng dịch vụ (thu ngân kiểm lại rồi thu); ô vàng/xanh → chọn sẵn CK/TM
+  const guessFrom = async (apptId) => {
+    if (isEdit || !apptId || items.some((i) => i.service_id || i.material_id)) return;
+    const g = await api(`/appointments/${apptId}/guess-items`).catch(() => null);
+    if (!g || items.some((i) => i.service_id || i.material_id)) return;
+    if (g.items.length) {
+      const st = f.main_staff_id.value;
+      items = g.items.map((i) => ({ service_id: i.service_id, price: i.price, staff_id: st || '' }));
+      if (g.surcharge && !Number(f.surcharge.value)) f.surcharge.value = g.surcharge;
+      renderItems(); autoRecipe();
+      $('#guessNote').innerHTML = `<div class="debt-note" style="margin:0 0 6px;padding:6px 8px;border-radius:8px">Đã điền theo ô sổ: <b>${esc(g.note)}</b> – kiểm tra lại dịch vụ, giá trước khi thu</div>`;
+    }
+    if (g.unpaid) $('#guessNote').insertAdjacentHTML('beforeend', '<div class="debt-note" style="margin:0 0 6px;padding:6px 8px;border-radius:8px">Sổ tô <b>tím</b>: khách <b>chưa thanh toán</b> – nếu khách chưa trả, chọn Ghi nợ</div>');
+    if (g.pay && !f.payment_method.value) { const b = $$('[data-pm]', f).find((x) => x.dataset.pm === g.pay); if (b) b.click(); }
+  };
+  guessFrom(v.appointment_id);
   $('#pay2Tg').onclick = () => { const box = $('#pay2Box'), on = box.style.display === 'none'; box.style.display = on ? '' : 'none'; if (!on) { f.pay2_method.value = ''; f.pay2_amount.value = ''; } $('#pay2Tg').textContent = on ? '− Bỏ trả 2 cách' : '+ Trả 2 cách'; qrSync(); };
   f.pay2_method.onchange = qrSync; f.pay2_amount.oninput = qrSync;
   const renderItems = () => {
@@ -2162,6 +2178,7 @@ async function visitForm(v = {}, after) {
       pickCust(c);
       if (a.staff_id && !items.some((i) => i.service_id || i.material_id)) { f.main_staff_id.value = a.staff_id; f.main_staff_id.dispatchEvent(new Event('change')); }
       if (!items.some((i) => i.service_id || i.material_id) && a.service) { items = splitSvc(a.service).map((n) => { const g = findSvc(n); return g ? { service_id: g.id, price: g.price } : { service_id: '', name: n, price: '' }; }); if (!items.length) items = [{ service_id: '', price: '' }]; renderItems(); }
+      guessFrom(a.id);
       $$('[data-tp]', box).forEach((x) => x.classList.toggle('on', x === b));
     })));
   })();
@@ -3258,7 +3275,7 @@ VIEWS.finance = async (main) => {
   if (C.est_total) warn.push(`<b>${C.est_visits} lượt chưa ghi xuất kho</b> → giá vốn ${money(C.est_total)} là <b>ước tính</b> theo % doanh thu. Ghi xuất kho ở hóa đơn để số chính xác hơn.`);
   if (F.rows.some((f) => /điện/i.test(f.name) && !f.amount)) warn.push('Chưa nhập <b>tiền điện nước</b> tháng này.');
   if (r.fund.flags.length) warn.push(`Chi quỹ có <b>${r.fund.flags.length} khoản dễ bị tính trùng hoặc không phải chi phí</b>: ${r.fund.flags.map((x) => `${esc(x.note)} ${money(x.amount)}`).join('; ')}. Nếu điện nước/phần mềm đã chi từ quỹ thì để 0 ở chi phí cố định; khoản đổi tiền/ứng lương thì sửa hoặc bỏ duyệt bên trang Quỹ.`);
-  if (R.unpaid) warn.push(`Có ${money(R.unpaid)} khách <b>chưa thanh toán</b> (ô hồng) – đã tính vào doanh thu nhưng chưa thu tiền.`);
+  if (R.unpaid) warn.push(`Có ${money(R.unpaid)} khách <b>chưa thanh toán</b> (ô tím/hồng) – đã tính vào doanh thu nhưng chưa thu tiền.`);
   main.innerHTML = header('📈 Báo cáo tài chính', 'Chỉ tài khoản Lãnh đạo thấy. Lãi/lỗ tháng sau khi trừ giá vốn, lương, chi quỹ và chi phí cố định.', `<button class="btn primary" id="fyear">📅 Xem cả năm ${month.slice(0, 4)}</button><button class="btn" id="fcfg">⚙ Chi phí cố định & % giá vốn</button>`) +
     `<div class="card"><div class="row"><button class="btn sm" id="pm">‹</button><input type="month" id="mo" value="${month}" style="width:auto"><button class="btn sm" id="nm">›</button>
       <span class="small muted">${r.from.split('-').reverse().join('/')} – ${r.to.split('-').reverse().join('/')} · ${R.visits} lượt khách${r.locked_payroll ? ' · lương đã chốt' : ' · lương chưa chốt (số tạm)'}</span></div></div>

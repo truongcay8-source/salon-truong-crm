@@ -19,19 +19,24 @@ function cellVal(v) {
   }
   return v;
 }
-// Màu nền ô (quy ước của tiệm): đỏ = khách hủy / thợ nghỉ; xanh lá = tiền mặt; vàng = chuyển khoản; hồng = chưa thanh toán
+// Màu nền ô (quy ước của tiệm): đỏ = khách hủy / thợ nghỉ; vàng = chuyển khoản; KHÔNG màu (hoặc xanh lá) = tiền mặt;
+// tím (Vinh 23/12) hoặc hồng = chưa thanh toán
 function cellColor(cell) {
   const f = cell.fill && cell.fill.type === 'pattern' && cell.fill.fgColor;
   const argb = f && f.argb ? f.argb.slice(-6).toUpperCase() : null;
   if (!argb) return null;
   const n = parseInt(argb, 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255;
   if (r > 200 && g < 80 && b < 80) return 'red';
+  if (r > 200 && Math.abs(g - b) < 12 && r - g > 30) return 'red'; // đỏ nhạt: EA9999, E06666, F4CCCC
   if (g > 200 && r < 120 && b < 120) return 'green';
-  if (r > 200 && g > 200 && b < 120) return 'yellow';
+  if (g > r + 15 && g > b + 15) return 'green'; // xanh lá nhạt: B6D7A8, D9EAD3
+  if (r > 200 && g > 200 && b < g - 30 && r - g < 35) return 'yellow'; // vàng + vàng nhạt: FFFF00, FFE599, FFF2CC
   if (r > 200 && b > 150 && g < 190) return 'pink';
+  if (r > 200 && r > b && b > g && r - g > 15) return 'pink'; // hồng nhạt: EAD1DC, D5A6BD
+  if (b > g + 20 && r > g && b >= r - 10) return 'purple'; // tím: 9900FF, B4A7D6, D9D2E9, 8E7CC3…
   return null;
 }
-const PAY_COLOR = { green: 'Tiền mặt', yellow: 'Chuyển khoản', pink: 'Chưa thanh toán' };
+const PAY_COLOR = { green: 'Tiền mặt', yellow: 'Chuyển khoản', pink: 'Chưa thanh toán', purple: 'Chưa thanh toán' };
 const pay_ = (c) => (c === 'red' ? null : PAY_COLOR[c] || null);
 const BM = require('./bookmoney');
 const BOOK_FROM = '2026-11-01'; // Vinh 15/11: số tiền từ tháng 11 lấy theo sổ đặt lịch
@@ -1044,8 +1049,8 @@ async function importWorkbook(buffer, opts, user) {
             if (e.extraProduct) items.push(prodSvc ? { service_id: prodSvc.id, name: 'Sản phẩm (theo sổ)', price: e.extraProduct } : { name: 'Sản phẩm (theo sổ)', grp: 'Bán sản phẩm', price: e.extraProduct });
             if (e.extraOther) items.push({ name: 'Chưa rõ dịch vụ (sổ thu thêm)', grp: 'Khác', price: e.extraOther });
             const input = { customer_id: e.customerId, date: b.date, time: e.time, main_staff_id: e.staffId, assistant_id: assistantIn(e.text, e.staffId), items,
-              surcharge: e.parsed.surcharge, tip: e.tip, payment_method: e.pay && e.pay !== 'Chưa thanh toán' ? e.pay : null,
-              note: 'Sổ đặt lịch: ' + e.text + (e.extraTip ? ` · khách trả dư ${e.extraTip.toLocaleString('vi-VN')} → tip chung` : '') + (e.pay === 'Chưa thanh toán' ? ' · CHƯA THANH TOÁN (ô hồng), giá theo bảng giá' : '') + (!row.amount && e.pay !== 'Chưa thanh toán' ? ' · sổ không ghi tiền thu (trả bằng thẻ?), giá theo bảng giá' : '') + (e.check === 'more' ? ' · ⚠ sổ thu nhiều hơn giá dịch vụ, chưa rõ khoản thêm – kiểm tra lại' : e.check ? ' · ⚠ giá ghi cao hơn tiền thu (thẻ/voucher?) – kiểm tra lại' : ''), import_ref: ref, appointment_id: e.apptId };
+              surcharge: e.parsed.surcharge, tip: e.tip, payment_method: e.pay && e.pay !== 'Chưa thanh toán' ? e.pay : (!e.pay && row.amount > 0 ? 'Tiền mặt' : null), // ô không màu có tiền = tiền mặt
+              note: 'Sổ đặt lịch: ' + e.text + (e.extraTip ? ` · khách trả dư ${e.extraTip.toLocaleString('vi-VN')} → tip chung` : '') + (e.pay === 'Chưa thanh toán' ? ' · CHƯA THANH TOÁN (ô tím/hồng), giá theo bảng giá' : '') + (!row.amount && e.pay !== 'Chưa thanh toán' ? ' · sổ không ghi tiền thu (trả bằng thẻ?), giá theo bảng giá' : '') + (e.check === 'more' ? ' · ⚠ sổ thu nhiều hơn giá dịch vụ, chưa rõ khoản thêm – kiểm tra lại' : e.check ? ' · ⚠ giá ghi cao hơn tiền thu (thẻ/voucher?) – kiểm tra lại' : ''), import_ref: ref, appointment_id: e.apptId };
             let card = null;
             if (e.voucher > 0) {
               // Trừ thẻ tri ân 1tr: gắn đúng thẻ của khách (thay dòng "đã dùng" nhập từ tab Quản lý Thẻ 1Tr), doanh số giữ đủ cho thợ
@@ -1244,4 +1249,4 @@ function dedupeCloneStaff() {
   if (n) closeUsedGifts();
   return n;
 }
-module.exports = { VERSION, mergeCustomer, dedupeSameDayChem, nameKey, staffClones, dedupeCloneStaff, unmergeCloneDupes, dedupeVisits, closeUsedGifts, mergeSamePhone, mergeSameVisits, mergeOrphanCustomers, dedupeAppointments, apptKey, importWorkbook, asDate, asTime };
+module.exports = { VERSION, cellColor, mergeCustomer, dedupeSameDayChem, nameKey, staffClones, dedupeCloneStaff, unmergeCloneDupes, dedupeVisits, closeUsedGifts, mergeSamePhone, mergeSameVisits, mergeOrphanCustomers, dedupeAppointments, apptKey, importWorkbook, asDate, asTime };
