@@ -19,19 +19,24 @@ function cellVal(v) {
   }
   return v;
 }
-// Màu nền ô (quy ước của tiệm): đỏ = khách hủy / thợ nghỉ; xanh lá = tiền mặt; vàng = chuyển khoản; hồng = chưa thanh toán
+// Màu nền ô (quy ước của tiệm): đỏ = khách hủy / thợ nghỉ; vàng = chuyển khoản; KHÔNG màu (hoặc xanh lá) = tiền mặt;
+// tím (Vinh 23/12) hoặc hồng = chưa thanh toán
 function cellColor(cell) {
   const f = cell.fill && cell.fill.type === 'pattern' && cell.fill.fgColor;
   const argb = f && f.argb ? f.argb.slice(-6).toUpperCase() : null;
   if (!argb) return null;
   const n = parseInt(argb, 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255;
   if (r > 200 && g < 80 && b < 80) return 'red';
+  if (r > 200 && Math.abs(g - b) < 12 && r - g > 30) return 'red'; // đỏ nhạt: EA9999, E06666, F4CCCC
   if (g > 200 && r < 120 && b < 120) return 'green';
-  if (r > 200 && g > 200 && b < 120) return 'yellow';
+  if (g > r + 15 && g > b + 15) return 'green'; // xanh lá nhạt: B6D7A8, D9EAD3
+  if (r > 200 && g > 200 && b < g - 30 && r - g < 35) return 'yellow'; // vàng + vàng nhạt: FFFF00, FFE599, FFF2CC
   if (r > 200 && b > 150 && g < 190) return 'pink';
+  if (r > 200 && r > b && b > g && r - g > 15) return 'pink'; // hồng nhạt: EAD1DC, D5A6BD
+  if (b > g + 20 && r > g && b >= r - 10) return 'purple'; // tím: 9900FF, B4A7D6, D9D2E9, 8E7CC3…
   return null;
 }
-const PAY_COLOR = { green: 'Tiền mặt', yellow: 'Chuyển khoản', pink: 'Chưa thanh toán' };
+const PAY_COLOR = { green: 'Tiền mặt', yellow: 'Chuyển khoản', pink: 'Chưa thanh toán', purple: 'Chưa thanh toán' };
 const pay_ = (c) => (c === 'red' ? null : PAY_COLOR[c] || null);
 const BM = require('./bookmoney');
 const BOOK_FROM = '2026-11-01'; // Vinh 15/11: số tiền từ tháng 11 lấy theo sổ đặt lịch
@@ -859,7 +864,24 @@ async function importWorkbook(buffer, opts, user) {
               dup = mv;
             }
           }
+          // Vinh 23/12: sổ SỬA TÊN trong cùng ô giờ (khách khác vào chỗ đó) → đổi đúng lịch ở ô đó, không tạo lịch thứ 2
+          if (!dup && !cancelled && b.date >= t) {
+            const texts = new Set(b.entries.map((x) => x.text));
+            const rn = db.prepare(`SELECT id, status, pay_note, note, customer_id, guest_name, guest_phone, manual_edit FROM appointments WHERE date=? AND time=? AND IFNULL(staff_id,0)=IFNULL(?,0)
+                AND from_book=1 AND manual_edit=0 AND visit_id IS NULL AND status IN ('booked','cancelled') ORDER BY id`).all(b.date, e.time, e.staffId)
+              .find((a) => !claimed.has(a.id) && !texts.has(a.note));
+            if (rn) {
+              db.prepare("UPDATE appointments SET customer_id=?, guest_name=?, guest_phone=?, note=?, status='booked', cancel_reason=NULL, pay_note=?, assistant_id=? WHERE id=?")
+                .run(hit ? hit.id : null, hit ? null : name, hit ? null : phone, e.text, pay, asst, rn.id);
+              summary.appointments_renamed = (summary.appointments_renamed || 0) + 1;
+              claimed.add(rn.id); e.renamed = rn.id;
+              continue;
+            }
+          }
+          // Ô đỏ (khách hủy / thợ nghỉ) mà app chưa có lịch → bỏ qua, không tạo lịch "Đã hủy" cho rối
+          if (!dup && cancelled) { summary.appointments_cancelled--; summary.appointments_red_skipped = (summary.appointments_red_skipped || 0) + 1; continue; }
           if (dup) claimed.add(dup.id);
+          if (dup) db.prepare('UPDATE appointments SET from_book=1 WHERE id=?').run(dup.id);
           let apptId;
           if (dup && hit) db.prepare('UPDATE appointments SET customer_id=COALESCE(customer_id,?) WHERE id=?').run(hit.id, dup.id);
           if (dup) {
@@ -868,16 +890,20 @@ async function importWorkbook(buffer, opts, user) {
             // Lịch đã sửa trên app (thêm dịch vụ, đổi ghi chú…) → sổ không ghi đè nữa
             if (dup.note !== e.text && !dup.manual_edit) db.prepare('UPDATE appointments SET note=? WHERE id=?').run(e.text, dup.id);
             if (cancelled && dup.status !== 'cancelled' && !dup.manual_edit) db.prepare("UPDATE appointments SET status='cancelled', cancel_reason=COALESCE(cancel_reason,?) WHERE id=?").run(reason, dup.id);
+            // Ô hết đỏ (bỏ tô) → lịch đặt lại (chỉ lịch do sổ hủy, ngày hôm nay trở đi)
+            if (!cancelled && dup.status === 'cancelled' && !dup.manual_edit && b.date >= t)
+              db.prepare("UPDATE appointments SET status='booked', cancel_reason=NULL WHERE id=? AND (cancel_reason LIKE 'Ô đỏ%' OR cancel_reason LIKE 'Ô đã xóa%')").run(dup.id);
             // Lãnh đạo đã bấm "Đã thu" trong app → giữ, sổ còn màu hồng cũng không đổi lại thành chưa thanh toán
             const appPaid = dup.pay_note && dup.pay_note !== 'Chưa thanh toán';
             if (pay !== dup.pay_note && (pay || dup.pay_note) && !(appPaid && (!pay || pay === 'Chưa thanh toán'))) db.prepare('UPDATE appointments SET pay_note=? WHERE id=?').run(pay, dup.id);
             if (asst) db.prepare('UPDATE appointments SET assistant_id=? WHERE id=? AND assistant_id IS NULL').run(asst, dup.id);
             summary.appointments_skipped++;
           } else {
-            apptId = db.prepare('INSERT INTO appointments(customer_id,guest_name,guest_phone,staff_id,date,time,service,status,note,created_by,cancel_reason,pay_note,assistant_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)')
+            apptId = db.prepare('INSERT INTO appointments(customer_id,guest_name,guest_phone,staff_id,date,time,service,status,note,created_by,cancel_reason,pay_note,assistant_id,from_book) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,1)')
               .run(hit ? hit.id : null, hit ? null : name, hit ? null : phone, e.staffId, b.date, e.time, null, status, e.text, user.id, reason, pay, asst).lastInsertRowid;
             summary.appointments_created++;
             if (hit) summary.appointments_linked++;
+            claimed.add(apptId);
           }
           // Cập nhật lượt làm đã nhập cùng ngày/giờ/thợ/khách (chỉ khi khớp đúng 1 lượt)
           if (b.date < t && !cancelled && ((pay && pay !== 'Chưa thanh toán') || asst)) {
@@ -900,6 +926,12 @@ async function importWorkbook(buffer, opts, user) {
             }
           }
           e.apptId = apptId;
+        }
+        // Ô bị XÓA hẳn khỏi sổ (không tô đỏ) → lịch từ sổ hôm nay trở đi tự hủy (lịch sửa trên app / đã có hóa đơn giữ nguyên)
+        if (b.date >= t && b.entries.length) {
+          const gone = db.prepare(`SELECT id FROM appointments WHERE date=? AND from_book=1 AND manual_edit=0 AND visit_id IS NULL AND status='booked'`).all(b.date).filter((a) => !claimed.has(a.id));
+          for (const a of gone) db.prepare("UPDATE appointments SET status='cancelled', cancel_reason='Ô đã xóa khỏi sổ đặt lịch' WHERE id=?").run(a.id);
+          if (gone.length) summary.appointments_removed = (summary.appointments_removed || 0) + gone.length;
         }
         if (money) bookVisits(b);
       }
@@ -1017,8 +1049,8 @@ async function importWorkbook(buffer, opts, user) {
             if (e.extraProduct) items.push(prodSvc ? { service_id: prodSvc.id, name: 'Sản phẩm (theo sổ)', price: e.extraProduct } : { name: 'Sản phẩm (theo sổ)', grp: 'Bán sản phẩm', price: e.extraProduct });
             if (e.extraOther) items.push({ name: 'Chưa rõ dịch vụ (sổ thu thêm)', grp: 'Khác', price: e.extraOther });
             const input = { customer_id: e.customerId, date: b.date, time: e.time, main_staff_id: e.staffId, assistant_id: assistantIn(e.text, e.staffId), items,
-              surcharge: e.parsed.surcharge, tip: e.tip, payment_method: e.pay && e.pay !== 'Chưa thanh toán' ? e.pay : null,
-              note: 'Sổ đặt lịch: ' + e.text + (e.extraTip ? ` · khách trả dư ${e.extraTip.toLocaleString('vi-VN')} → tip chung` : '') + (e.pay === 'Chưa thanh toán' ? ' · CHƯA THANH TOÁN (ô hồng), giá theo bảng giá' : '') + (!row.amount && e.pay !== 'Chưa thanh toán' ? ' · sổ không ghi tiền thu (trả bằng thẻ?), giá theo bảng giá' : '') + (e.check === 'more' ? ' · ⚠ sổ thu nhiều hơn giá dịch vụ, chưa rõ khoản thêm – kiểm tra lại' : e.check ? ' · ⚠ giá ghi cao hơn tiền thu (thẻ/voucher?) – kiểm tra lại' : ''), import_ref: ref, appointment_id: e.apptId };
+              surcharge: e.parsed.surcharge, tip: e.tip, payment_method: e.pay && e.pay !== 'Chưa thanh toán' ? e.pay : (!e.pay && row.amount > 0 ? 'Tiền mặt' : null), // ô không màu có tiền = tiền mặt
+              note: 'Sổ đặt lịch: ' + e.text + (e.extraTip ? ` · khách trả dư ${e.extraTip.toLocaleString('vi-VN')} → tip chung` : '') + (e.pay === 'Chưa thanh toán' ? ' · CHƯA THANH TOÁN (ô tím/hồng), giá theo bảng giá' : '') + (!row.amount && e.pay !== 'Chưa thanh toán' ? ' · sổ không ghi tiền thu (trả bằng thẻ?), giá theo bảng giá' : '') + (e.check === 'more' ? ' · ⚠ sổ thu nhiều hơn giá dịch vụ, chưa rõ khoản thêm – kiểm tra lại' : e.check ? ' · ⚠ giá ghi cao hơn tiền thu (thẻ/voucher?) – kiểm tra lại' : ''), import_ref: ref, appointment_id: e.apptId };
             let card = null;
             if (e.voucher > 0) {
               // Trừ thẻ tri ân 1tr: gắn đúng thẻ của khách (thay dòng "đã dùng" nhập từ tab Quản lý Thẻ 1Tr), doanh số giữ đủ cho thợ
@@ -1217,4 +1249,4 @@ function dedupeCloneStaff() {
   if (n) closeUsedGifts();
   return n;
 }
-module.exports = { VERSION, mergeCustomer, dedupeSameDayChem, nameKey, staffClones, dedupeCloneStaff, unmergeCloneDupes, dedupeVisits, closeUsedGifts, mergeSamePhone, mergeSameVisits, mergeOrphanCustomers, dedupeAppointments, apptKey, importWorkbook, asDate, asTime };
+module.exports = { VERSION, cellColor, mergeCustomer, dedupeSameDayChem, nameKey, staffClones, dedupeCloneStaff, unmergeCloneDupes, dedupeVisits, closeUsedGifts, mergeSamePhone, mergeSameVisits, mergeOrphanCustomers, dedupeAppointments, apptKey, importWorkbook, asDate, asTime };

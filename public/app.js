@@ -221,18 +221,33 @@ const ICON_PATHS = {
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
   key: '<circle cx="8" cy="15" r="4"/><path d="m10.8 12.2 8.7-8.7M16 6l3 3M14 8l2 2"/>',
   logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5M21 12H9"/>',
+  edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',
+  trash: '<path d="M4 7h16M10 11v6M14 11v6"/><path d="M6 7l1 13h10l1-13M9 7V4h6v3"/>',
+  camera: '<path d="M3 8.5A1.5 1.5 0 0 1 4.5 7h3l1.5-2.5h6L16.5 7h3A1.5 1.5 0 0 1 21 8.5V19a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 19z"/><circle cx="12" cy="13.5" r="3.5"/>',
+  mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/>',
+  stop: '<rect x="6" y="6" width="12" height="12" rx="1.5"/>',
+  flask: '<path d="M9 3h6M10 3v6L4.5 19A1.5 1.5 0 0 0 5.8 21h12.4a1.5 1.5 0 0 0 1.3-2L14 9V3"/><path d="M7 15h10"/>',
+  tag: '<path d="M3 12V4.5A1.5 1.5 0 0 1 4.5 3H12l9 9-9 9z"/><circle cx="8" cy="8" r="1.5"/>',
+  x: '<path d="M6 6l12 12M18 6 6 18"/>',
 };
 const ico = (k) => `<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_PATHS[k] || ''}</svg>`;
-// Emoji còn lại trong nội dung → hiển thị trắng đen (không đổi chữ, chỉ bọc span.emo)
-const EMO_RE = /(\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic}|[\u{1F3FB}-\u{1F3FF}])*)/gu;
+// Vinh 23/12: BỎ HẲN emoji trong nội dung (bản trắng đen vẫn nhòe). Ô màu sổ (🟩🟨🩷🟥) giữ vì là chú thích màu.
+// Nút chỉ có 1 emoji (✏, 🗑, 📷…) → thay bằng icon nét đơn để nút không bị trống.
+const EMO_RE = /(?!🟩|🟨|🟥|🩷)\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic}|[\u{1F3FB}-\u{1F3FF}])*\uFE0F?\s?/gu;
+const EMO_TEST = /(?!🟩|🟨|🟥|🩷)\p{Extended_Pictographic}/u;
+const EMO_ICON = { '✏': 'edit', '🗑': 'trash', '🔍': 'search', '⚙': 'gear', '📷': 'camera', '🎤': 'mic', '⏹': 'stop', '🧪': 'flask', '🏷': 'tag', '❌': 'x', '✖': 'x' };
 function monoEmoji(root) {
-  const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (!n.parentElement || n.parentElement.closest('textarea,script,style,.emo,svg') || !/\p{Extended_Pictographic}/u.test(n.nodeValue) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT) });
+  const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (!n.parentElement || n.parentElement.closest('textarea,script,style,svg') || !EMO_TEST.test(n.nodeValue) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT) });
   const list = []; while (w.nextNode()) list.push(w.currentNode);
   for (const n of list) {
-    const span = document.createElement('span');
-    span.innerHTML = n.nodeValue.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])).replace(EMO_RE, '<span class="emo">$1</span>');
-    n.replaceWith(...span.childNodes);
+    const first = (n.nodeValue.match(EMO_RE) || [''])[0].trim().replace(/\uFE0F/g, '');
+    const txt = n.nodeValue.replace(EMO_RE, '');
+    const el = n.parentElement;
+    if (!txt.trim() && el && !el.textContent.replace(n.nodeValue, '').trim() && !el.querySelector('svg') && EMO_ICON[first] && el.tagName !== 'OPTION') {
+      const t = document.createElement('template'); t.innerHTML = ico(EMO_ICON[first]); n.replaceWith(t.content);
+    } else n.nodeValue = txt;
   }
+  for (const a of ['placeholder', 'title']) root.querySelectorAll && root.querySelectorAll(`[${a}]`).forEach((e) => { const v = e.getAttribute(a); if (EMO_TEST.test(v)) e.setAttribute(a, v.replace(EMO_RE, '')); });
 }
 new MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) { if (n.nodeType === 1) monoEmoji(n); else if (n.nodeType === 3 && n.parentElement) monoEmoji(n.parentElement); } })
   .observe(document.documentElement, { childList: true, subtree: true });
@@ -1834,11 +1849,11 @@ async function visitForm(v = {}, after) {
   if (v.assistant_id) items.forEach((it) => { if (it.assistant_id === '' || it.assistant_id == null) it.assistant_id = Number(v.assistant_id); });
   const custSel = v.customer || (v.customer_id ? { id: v.customer_id, code: v.customer_code || '', name: v.customer_name || '' } : null);
   openModal(isEdit ? `Sửa hóa đơn ${v.code}` : '💰 Thanh toán', `<form id="vf"><div class="form-grid">
-    <div class="full"><label>Khách hàng *</label>${customerPicker('customer_id', custSel)}<div id="todayPick" class="today-pick"></div><div id="custEdit"></div></div>
+    <div class="full"><label>Khách hàng *</label>${customerPicker('customer_id', custSel)}<div id="custEdit"></div></div>
     <div><label>Ngày</label><input type="date" name="date" value="${v.date || S.today}" ${!isMgr() ? 'readonly' : ''}></div>
     <div><label>Giờ</label><input type="time" name="time" value="${v.time || new Date().toTimeString().slice(0, 5)}"></div>
     <div><label>Người nhận khách *</label><select name="main_staff_id" required>${staffOptions(v.main_staff_id || (!isMgr() ? S.me.id : null))}</select><input type="hidden" name="assistant_id" value=""></div>
-    <div class="full"><label>Dịch vụ – mỗi dòng chọn <b>ai làm chính</b> và <b>ai phụ</b> (hoa hồng tính theo từng dòng)</label><div id="items"></div><div class="small who-did" id="whoDid"></div><div class="row"><div style="flex:1;min-width:200px" id="vSvcS"></div><button type="button" class="btn sm" id="addItem">+ Thêm dòng</button><button type="button" class="btn sm" id="scanItem">📷 Quét SP bán</button></div>
+    <div class="full"><label>Dịch vụ – mỗi dòng chọn <b>ai làm chính</b> và <b>ai phụ</b> (hoa hồng tính theo từng dòng)</label><div id="guessNote" class="small"></div><div id="items"></div><div class="small who-did" id="whoDid"></div><div class="row"><div style="flex:1;min-width:200px" id="vSvcS"></div><button type="button" class="btn sm" id="addItem">+ Thêm dòng</button><button type="button" class="btn sm" id="scanItem">📷 Quét SP bán</button></div>
       ${S.materials.length ? `<div class="prd-box"><input id="vPrdQ" placeholder="🛍 Bán sản phẩm: gõ tên / mã (vd: reuzel, sáp, gel…)" autocomplete="off"><div id="vPrdL" class="prd-list hidden"></div></div>` : ''}</div>
     <div><label>Phụ thu</label><input type="number" name="surcharge" min="0" step="1000" value="${v.surcharge || ''}"></div>
     <div><label>Giảm giá</label><div class="row" style="gap:6px;flex-wrap:nowrap"><input type="number" name="discount" min="0" step="1000" value="${v.discount || ''}" style="flex:1;min-width:0">
@@ -1918,6 +1933,22 @@ async function visitForm(v = {}, after) {
     box.innerHTML = `<div class="qr-pay"><img src="${src}" alt="QR chuyển khoản" loading="lazy"><div><b>Quét để chuyển ${money(amt)}</b><div class="small muted">${esc(q.bank)} · ${esc(q.account)}${q.name ? ' · ' + esc(q.name) : ''}</div><div class="small muted">Khách chuyển xong, kiểm tra tiền về rồi mới bấm Lưu.</div></div></div>`;
   };
   $$('[data-pm]', f).forEach((b) => (b.onclick = () => { f.payment_method.value = b.dataset.pm; if (f.group_pay) f.group_pay.value = ''; $$('[data-pm]', f).forEach((x) => x.classList.toggle('primary', x === b)); qrSync(); }));
+  // Vinh 23/12: ô sổ ghi sẵn dịch vụ + tiền → tự điền dòng dịch vụ (thu ngân kiểm lại rồi thu); ô vàng/xanh → chọn sẵn CK/TM
+  const guessFrom = async (apptId) => {
+    if (isEdit || !apptId || items.some((i) => i.service_id || i.material_id)) return;
+    const g = await api(`/appointments/${apptId}/guess-items`).catch(() => null);
+    if (!g || items.some((i) => i.service_id || i.material_id)) return;
+    if (g.items.length) {
+      const st = f.main_staff_id.value;
+      items = g.items.map((i) => ({ service_id: i.service_id, price: i.price, staff_id: st || '' }));
+      if (g.surcharge && !Number(f.surcharge.value)) f.surcharge.value = g.surcharge;
+      renderItems(); autoRecipe();
+      $('#guessNote').innerHTML = `<div class="debt-note" style="margin:0 0 6px;padding:6px 8px;border-radius:8px">Đã điền theo ô sổ: <b>${esc(g.note)}</b> – kiểm tra lại dịch vụ, giá trước khi thu</div>`;
+    }
+    if (g.unpaid) $('#guessNote').insertAdjacentHTML('beforeend', '<div class="debt-note" style="margin:0 0 6px;padding:6px 8px;border-radius:8px">Sổ tô <b>tím</b>: khách <b>chưa thanh toán</b> – nếu khách chưa trả, chọn Ghi nợ</div>');
+    if (g.pay && !f.payment_method.value) { const b = $$('[data-pm]', f).find((x) => x.dataset.pm === g.pay); if (b) b.click(); }
+  };
+  guessFrom(v.appointment_id);
   $('#pay2Tg').onclick = () => { const box = $('#pay2Box'), on = box.style.display === 'none'; box.style.display = on ? '' : 'none'; if (!on) { f.pay2_method.value = ''; f.pay2_amount.value = ''; } $('#pay2Tg').textContent = on ? '− Bỏ trả 2 cách' : '+ Trả 2 cách'; qrSync(); };
   f.pay2_method.onchange = qrSync; f.pay2_amount.oninput = qrSync;
   const renderItems = () => {
@@ -2135,7 +2166,7 @@ async function visitForm(v = {}, after) {
     });
   }
   (async () => {
-    const box = $('#todayPick'); if (!box || isEdit) return;
+    const box = $('#todayPick'); if (!box || isEdit) return; // Vinh 23/12: bỏ gợi ý 'khách đặt lịch hôm nay' (không render ô này nữa)
     const day = f.date.value || S.today;
     const list = (await api(`/appointments?from=${day}&to=${day}`).catch(() => [])).filter((a) => !['cancelled', 'noshow'].includes(a.status));
     if (!list.length) return;
@@ -2147,6 +2178,7 @@ async function visitForm(v = {}, after) {
       pickCust(c);
       if (a.staff_id && !items.some((i) => i.service_id || i.material_id)) { f.main_staff_id.value = a.staff_id; f.main_staff_id.dispatchEvent(new Event('change')); }
       if (!items.some((i) => i.service_id || i.material_id) && a.service) { items = splitSvc(a.service).map((n) => { const g = findSvc(n); return g ? { service_id: g.id, price: g.price } : { service_id: '', name: n, price: '' }; }); if (!items.length) items = [{ service_id: '', price: '' }]; renderItems(); }
+      guessFrom(a.id);
       $$('[data-tp]', box).forEach((x) => x.classList.toggle('on', x === b));
     })));
   })();
@@ -3243,7 +3275,7 @@ VIEWS.finance = async (main) => {
   if (C.est_total) warn.push(`<b>${C.est_visits} lượt chưa ghi xuất kho</b> → giá vốn ${money(C.est_total)} là <b>ước tính</b> theo % doanh thu. Ghi xuất kho ở hóa đơn để số chính xác hơn.`);
   if (F.rows.some((f) => /điện/i.test(f.name) && !f.amount)) warn.push('Chưa nhập <b>tiền điện nước</b> tháng này.');
   if (r.fund.flags.length) warn.push(`Chi quỹ có <b>${r.fund.flags.length} khoản dễ bị tính trùng hoặc không phải chi phí</b>: ${r.fund.flags.map((x) => `${esc(x.note)} ${money(x.amount)}`).join('; ')}. Nếu điện nước/phần mềm đã chi từ quỹ thì để 0 ở chi phí cố định; khoản đổi tiền/ứng lương thì sửa hoặc bỏ duyệt bên trang Quỹ.`);
-  if (R.unpaid) warn.push(`Có ${money(R.unpaid)} khách <b>chưa thanh toán</b> (ô hồng) – đã tính vào doanh thu nhưng chưa thu tiền.`);
+  if (R.unpaid) warn.push(`Có ${money(R.unpaid)} khách <b>chưa thanh toán</b> (ô tím/hồng) – đã tính vào doanh thu nhưng chưa thu tiền.`);
   main.innerHTML = header('📈 Báo cáo tài chính', 'Chỉ tài khoản Lãnh đạo thấy. Lãi/lỗ tháng sau khi trừ giá vốn, lương, chi quỹ và chi phí cố định.', `<button class="btn primary" id="fyear">📅 Xem cả năm ${month.slice(0, 4)}</button><button class="btn" id="fcfg">⚙ Chi phí cố định & % giá vốn</button>`) +
     `<div class="card"><div class="row"><button class="btn sm" id="pm">‹</button><input type="month" id="mo" value="${month}" style="width:auto"><button class="btn sm" id="nm">›</button>
       <span class="small muted">${r.from.split('-').reverse().join('/')} – ${r.to.split('-').reverse().join('/')} · ${R.visits} lượt khách${r.locked_payroll ? ' · lương đã chốt' : ' · lương chưa chốt (số tạm)'}</span></div></div>
@@ -3588,6 +3620,9 @@ function showImport(r, sel) {
         ${s.appointments_past_skipped ? `<div class="stat-line"><span>Lịch ngày đã qua (bỏ qua)</span><b>${s.appointments_past_skipped}</b></div>` : ''}
         ${s.appointments_skipped ? `<div class="stat-line"><span>Lịch đã có (cập nhật theo màu ô)</span><b>${s.appointments_skipped}</b></div>` : ''}
         ${s.appointments_cancelled ? `<div class="stat-line"><span>🟥 Ô đỏ → khách hủy / thợ nghỉ</span><b>${s.appointments_cancelled}</b></div>` : ''}
+        ${s.appointments_renamed ? `<div class="stat-line"><span>Ô đổi tên khách → sửa đúng lịch ở giờ đó</span><b>${s.appointments_renamed}</b></div>` : ''}
+        ${s.appointments_removed ? `<div class="stat-line"><span>Ô đã xóa khỏi sổ → hủy lịch</span><b>${s.appointments_removed}</b></div>` : ''}
+        ${s.appointments_red_skipped ? `<div class="stat-line"><span>Ô đỏ chưa có lịch → bỏ qua</span><b>${s.appointments_red_skipped}</b></div>` : ''}
         ${Object.entries(s.pay_colors || {}).map(([k, n]) => `<div class="stat-line"><span>${k === 'Tiền mặt' ? '🟩' : k === 'Chuyển khoản' ? '🟨' : '🩷'} ${esc(k)}</span><b>${n}</b></div>`).join('')}
         ${s.visits_paid_set ? `<div class="stat-line"><span>Lượt làm được ghi hình thức thanh toán</span><b>${s.visits_paid_set}</b></div>` : ''}
         ${s.visits_assistant_set ? `<div class="stat-line"><span>Lượt làm được ghi người phụ (tên trong ngoặc)</span><b>${s.visits_assistant_set}</b></div>` : ''}

@@ -447,8 +447,6 @@ svg.i { width: 1.15em; height: 1.15em; flex: none; vertical-align: -0.2em; }
 .bottom-nav .ico svg.i { width: 22px; height: 22px; }
 .search-btn svg.i, .mtop-s svg.i { margin-right: 4px; }
 /* Emoji còn lại trong nội dung: trắng đen, nhạt nhẹ để không rối mắt */
-.emo { filter: grayscale(1) contrast(1.1); opacity: .85; }
-.btn.primary .emo, .badge .emo { filter: grayscale(1) brightness(1.6); opacity: 1; }
 
 /* Nhập Excel theo mẫu */
 .tpl-steps { display: grid; gap: 8px; margin-top: 4px; }

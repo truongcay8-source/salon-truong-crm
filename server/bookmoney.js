@@ -38,7 +38,7 @@ const KW = [
   [/(?<!dau )\btay\b(?! da chet)/, 'Tẩy tóc (gồm dưỡng Olaplex) – M (ngang vai)', 'Tẩy nam (600–800)'],
   [/nhuom/, 'Nhuộm tóc – M (ngang vai)', 'Nhuộm nam (700–1.000)'],
   [/\b(uon|duoi)\b/, 'Uốn / Duỗi – M (ngang vai)', 'Uốn – Duỗi nam (800–1.200)'],
-  [/phuc hoi|hap/, 'Chữa trị 3 bước Milbon Grand Linkage – trên vai'],
+  [/phuc hoi|hap|ctri|chua tri/, 'Chữa trị 3 bước Milbon Grand Linkage – trên vai'],
   [/u lanh/, 'Ủ lạnh'],
   [/tay da chet/, 'Rửa mặt tẩy da chết'],
   [/rua mat|\brm\b/, 'Rửa mặt'],
@@ -199,4 +199,16 @@ function cleanName(text) {
   return s.length >= 2 ? s.slice(0, 60) : null;
 }
 
-module.exports = { PRODUCT, amounts, parseEntry, splitRow, fitItems, cleanName, fold };
+// Vinh 23/12: ô sổ ghi sẵn dịch vụ + tiền → điền sẵn dòng dịch vụ khi Thanh toán. Ô chỉ có tên khách → không đoán.
+function guessItems(note, level, services) {
+  if (!note) return { items: [] };
+  note = String(note).replace(/(^|[^\d])0\d{3,}(?!\d)/g, '$1 ').replace(/\b\d{9,}\b/g, ' '); // bỏ SĐT / đuôi SĐT (0987) để không đọc nhầm thành tiền
+  const byName = (n) => services.find((x) => x.name === n && x.active) || services.find((x) => x.name === n);
+  const r = parseEntry(note, level ? { level } : null, byName, services);
+  const its = r.items.filter((i) => i.service_id).map((i) => ({ service_id: i.service_id, name: i.name, price: i.price }));
+  const said = r.explicit > 0 || /\b(cat|ct|goi|nhuom|uon|duoi|tay|hap|phuc hoi|chua tri|ctri|u lanh|gloss|highlight|balayage|cham chan|ep side|massage|rua mat|cao rau|tk|tao kieu)\b/.test(fold(note));
+  if (!said || !its.length) return { items: [] };
+  if (r.explicit > 0) fitItems(its, Math.max(0, r.explicit - (r.surcharge || 0)));
+  return { items: its, surcharge: r.surcharge || 0, total: r.explicit || null };
+}
+module.exports = { guessItems, PRODUCT, amounts, parseEntry, splitRow, fitItems, cleanName, fold };
