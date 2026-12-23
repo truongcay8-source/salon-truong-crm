@@ -221,18 +221,33 @@ const ICON_PATHS = {
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
   key: '<circle cx="8" cy="15" r="4"/><path d="m10.8 12.2 8.7-8.7M16 6l3 3M14 8l2 2"/>',
   logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5M21 12H9"/>',
+  edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',
+  trash: '<path d="M4 7h16M10 11v6M14 11v6"/><path d="M6 7l1 13h10l1-13M9 7V4h6v3"/>',
+  camera: '<path d="M3 8.5A1.5 1.5 0 0 1 4.5 7h3l1.5-2.5h6L16.5 7h3A1.5 1.5 0 0 1 21 8.5V19a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 19z"/><circle cx="12" cy="13.5" r="3.5"/>',
+  mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/>',
+  stop: '<rect x="6" y="6" width="12" height="12" rx="1.5"/>',
+  flask: '<path d="M9 3h6M10 3v6L4.5 19A1.5 1.5 0 0 0 5.8 21h12.4a1.5 1.5 0 0 0 1.3-2L14 9V3"/><path d="M7 15h10"/>',
+  tag: '<path d="M3 12V4.5A1.5 1.5 0 0 1 4.5 3H12l9 9-9 9z"/><circle cx="8" cy="8" r="1.5"/>',
+  x: '<path d="M6 6l12 12M18 6 6 18"/>',
 };
 const ico = (k) => `<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_PATHS[k] || ''}</svg>`;
-// Emoji còn lại trong nội dung → hiển thị trắng đen (không đổi chữ, chỉ bọc span.emo)
-const EMO_RE = /(\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic}|[\u{1F3FB}-\u{1F3FF}])*)/gu;
+// Vinh 23/12: BỎ HẲN emoji trong nội dung (bản trắng đen vẫn nhòe). Ô màu sổ (🟩🟨🩷🟥) giữ vì là chú thích màu.
+// Nút chỉ có 1 emoji (✏, 🗑, 📷…) → thay bằng icon nét đơn để nút không bị trống.
+const EMO_RE = /(?!🟩|🟨|🟥|🩷)\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic}|[\u{1F3FB}-\u{1F3FF}])*\uFE0F?\s?/gu;
+const EMO_TEST = /(?!🟩|🟨|🟥|🩷)\p{Extended_Pictographic}/u;
+const EMO_ICON = { '✏': 'edit', '🗑': 'trash', '🔍': 'search', '⚙': 'gear', '📷': 'camera', '🎤': 'mic', '⏹': 'stop', '🧪': 'flask', '🏷': 'tag', '❌': 'x', '✖': 'x' };
 function monoEmoji(root) {
-  const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (!n.parentElement || n.parentElement.closest('textarea,script,style,.emo,svg') || !/\p{Extended_Pictographic}/u.test(n.nodeValue) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT) });
+  const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (!n.parentElement || n.parentElement.closest('textarea,script,style,svg') || !EMO_TEST.test(n.nodeValue) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT) });
   const list = []; while (w.nextNode()) list.push(w.currentNode);
   for (const n of list) {
-    const span = document.createElement('span');
-    span.innerHTML = n.nodeValue.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])).replace(EMO_RE, '<span class="emo">$1</span>');
-    n.replaceWith(...span.childNodes);
+    const first = (n.nodeValue.match(EMO_RE) || [''])[0].trim().replace(/\uFE0F/g, '');
+    const txt = n.nodeValue.replace(EMO_RE, '');
+    const el = n.parentElement;
+    if (!txt.trim() && el && !el.textContent.replace(n.nodeValue, '').trim() && !el.querySelector('svg') && EMO_ICON[first] && el.tagName !== 'OPTION') {
+      const t = document.createElement('template'); t.innerHTML = ico(EMO_ICON[first]); n.replaceWith(t.content);
+    } else n.nodeValue = txt;
   }
+  for (const a of ['placeholder', 'title']) root.querySelectorAll && root.querySelectorAll(`[${a}]`).forEach((e) => { const v = e.getAttribute(a); if (EMO_TEST.test(v)) e.setAttribute(a, v.replace(EMO_RE, '')); });
 }
 new MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) { if (n.nodeType === 1) monoEmoji(n); else if (n.nodeType === 3 && n.parentElement) monoEmoji(n.parentElement); } })
   .observe(document.documentElement, { childList: true, subtree: true });
