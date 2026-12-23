@@ -3278,7 +3278,12 @@ VIEWS.formula = async (main) => {
 };
 function formulaNote(v, after) {
   const mats = (S.materials || []).filter((m) => m.kind !== 'retail' && m.active !== 0);
-  const tokenOf = (m) => String(m.formula_keys || '').split(',').map((x) => x.trim()).filter(Boolean)[0] || m.code || m.name;
+  const keyOf = (m) => String(m.formula_keys || '').split(',').map((x) => x.trim()).filter(Boolean)[0];
+  const oxiVol = (m) => { const x = fold(m.name).match(/(\d+)\s*vol/); return x && /activator|oxi|oxy|tro nhuom|developer/.test(fold(m.name)) ? x[1] : null; };
+  // Vinh 23/12: tuýp chưa có mã viết tắt → app tự đặt mã ngắn (vd 6sm, gp9) để các bạn viết tắt vẫn hiểu
+  const tokenOf = async (m) => { if (oxiVol(m)) return 'oxi ' + oxiVol(m); if (keyOf(m)) return keyOf(m);
+    const r = await api(`/materials/${m.id}/shortkey`, { method: 'POST' }).catch(() => null);
+    if (r && r.key) { m.formula_keys = r.formula_keys; return r.key; } return m.code || m.name; };
   let files = [];
   openModal('Công thức · ' + v.customer, `<form id="fnf">
     <div class="small muted" style="margin-bottom:8px">${dmy(v.date)} ${esc(v.time || '')} · ${esc(v.services || '')} · ${esc(v.staff || '')}</div>
@@ -3286,6 +3291,7 @@ function formulaNote(v, after) {
     <label>Chọn tuýp / màu trong kho</label>
     <input id="fnSearch" placeholder="Gõ tên màu, mã… (vd 9nb, graypearl, oxi 20)" autocomplete="off">
     <div id="fnPick" class="fn-pick"></div>
+    <div class="small muted">Chữ xám sau tên tuýp là mã viết tắt. Lần sau gõ thẳng mã đó + lượng là app hiểu.</div>
     <div id="fnAdd" class="row" style="gap:6px;margin:6px 0;display:none"></div>
     <label style="margin-top:8px">Công thức</label>
     <textarea name="formula" rows="4" placeholder="VD: 9nb 30g + 9graypearl 15g, oxi 20 (ghi lượng g/ml từng màu)">${esc(v.formula || '')}</textarea>
@@ -3315,13 +3321,13 @@ function formulaNote(v, after) {
     addBox.style.display = 'flex';
     addBox.innerHTML = `<span style="flex:1;align-self:center"><b>${esc(m.name)}</b></span><input id="fnAmt" inputmode="decimal" placeholder="Lượng" style="width:90px"><span style="align-self:center">${esc(unit)}</span><button type="button" class="btn sm primary" id="fnOk">Thêm</button>`;
     const amt = $('#fnAmt'); amt.focus();
-    const ok = () => { const n = String(amt.value).replace(',', '.').trim(); if (!(Number(n) > 0)) return toast('Nhập lượng'); ta.value = (ta.value.trim() ? ta.value.trim() + ' + ' : '') + `${tokenOf(m)} ${n}${unit}`; addBox.style.display = 'none'; $('#fnSearch').value = ''; $('#fnPick').innerHTML = ''; prev(); };
+    const ok = async () => { const n = String(amt.value).replace(',', '.').trim(); if (!(Number(n) > 0)) return toast('Nhập lượng'); ta.value = (ta.value.trim() ? ta.value.trim() + ' + ' : '') + `${await tokenOf(m)} ${n}${unit}`; addBox.style.display = 'none'; $('#fnSearch').value = ''; $('#fnPick').innerHTML = ''; prev(); };
     $('#fnOk').onclick = ok; amt.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); ok(); } };
   };
   $('#fnSearch').oninput = (e) => {
     const q = fold(e.target.value.trim());
     const L = q ? mats.filter((m) => fold(m.name + ' ' + (m.formula_keys || '') + ' ' + (m.code || '')).includes(q)).slice(0, 8) : [];
-    $('#fnPick').innerHTML = L.map((m) => `<button type="button" class="btn sm" data-fm="${m.id}">${esc(m.name)}</button>`).join(' ') || (q ? '<span class="small muted">Không thấy trong kho</span>' : '');
+    $('#fnPick').innerHTML = L.map((m) => `<button type="button" class="btn sm" data-fm="${m.id}">${esc(m.name)}${oxiVol(m) ? ` <span class="muted">· oxi ${oxiVol(m)}</span>` : keyOf(m) ? ` <span class="muted">· ${esc(keyOf(m))}</span>` : ''}</button>`).join(' ') || (q ? '<span class="small muted">Không thấy trong kho</span>' : '');
     $$('[data-fm]', $('#fnPick')).forEach((b) => (b.onclick = () => pickMat(mats.find((m) => m.id === Number(b.dataset.fm)))));
   };
   $('#fnFiles').onchange = (e) => { files = [...e.target.files]; };

@@ -38,8 +38,43 @@ function save(user, id, b) {
   return { ok: true };
 }
 
+// Vinh 23/12: chọn tuýp chưa có mã viết tắt → app tự đặt mã ngắn dễ đọc (vd "6sm", "gp9") và lưu vào "mã viết trong công thức"
+const fold = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase();
+const squash = (t) => fold(t).replace(/[^a-z0-9.]/g, '');
+const STOP = new Set(['milbon', 'ordeve', 'addicthy', 'guytang', 'mydentity', 'davines', 'wella', 'loreal', 'schwarzkopf', 'goldwell', 'joico', 'redken',
+  'tuyp', 'tube', 'chai', 'hop', 'goi', 'tui', 'mau', 'nhuom', 'thuoc', 'color', 'colour', 'hair', 'cream', 'creme', 'the', 'and', 'cua', 'loai', 'moi', 'cu']);
+function shortKey(m, others) {
+  const taken = new Set();
+  for (const o of others) { if (o.id === m.id) continue; for (const k of String(o.formula_keys || '').split(',')) { const x = squash(k); if (x) taken.add(x); } }
+  const words = fold(m.name).replace(/[()[\],/+]/g, ' ').split(/\s+/).filter(Boolean)
+    .filter((w) => !/^\d+([.,]\d+)?(ml|g|gr|gram|l|kg|oz|vol|%)$/.test(w));
+  const si = words.findIndex((w) => /\d/.test(w));
+  const sw = si >= 0 ? words[si].replace(/[^a-z0-9]/g, '') : '';
+  const shade = /[a-z]/.test(sw) ? sw : null; // 9nb, 6sm
+  const num = sw && !shade ? sw : null; // 9, 1030 (10-30)
+  const plain = words.filter((w) => !/\d/.test(w)).map((w) => w.replace(/[^a-z]/g, '')).filter((w) => w.length >= 2 && !STOP.has(w));
+  const series = (si > 0 ? words.slice(0, si) : words).filter((w) => !/\d/.test(w)).map((w) => w.replace(/[^a-z]/g, '')).filter((w) => w.length >= 3).pop() || '';
+  const ini = plain.map((w) => w[0]).join('');
+  const cands = [shade, ini && num ? ini + num : null, num && series ? series.slice(0, 2) + num : null,
+    plain.length >= 2 && !shade && !num ? plain.slice(0, 2).join('') : null, plain[0] && plain[0].length >= 3 ? plain[0] + (num || '') : null,
+    ini && shade ? ini + shade : null, series && shade ? series.slice(0, 2) + shade : null, squash(m.code)];
+  for (const c of cands) { const k = squash(c || ''); if (k.length >= 2 && /[a-z]/.test(k) && !taken.has(k)) return k; }
+  return squash(m.code) || null;
+}
+function ensureKey(id) {
+  const all = db.prepare("SELECT id, code, name, kind, formula_keys FROM materials WHERE kind<>'retail'").all();
+  const m = all.find((x) => x.id === id);
+  if (!m) throw bad('Không tìm thấy hàng');
+  const first = String(m.formula_keys || '').split(',').map((x) => x.trim()).filter(Boolean)[0];
+  if (first) return { key: first, formula_keys: m.formula_keys };
+  const key = shortKey(m, all);
+  if (key) db.prepare('UPDATE materials SET formula_keys=? WHERE id=?').run(key, id);
+  return { key, formula_keys: key };
+}
+
 function mount(app) {
+  app.post('/api/materials/:id/shortkey', (req, res) => res.json(ensureKey(int(req.params.id))));
   app.get('/api/formula-todo', (req, res) => res.json(todo(req.user, ['day', 'week', 'month'].includes(req.query.scope) ? req.query.scope : 'day')));
   app.post('/api/visits/:id/formula', (req, res) => res.json(save(req.user, int(req.params.id), req.body || {})));
 }
-module.exports = { mount, todo, save };
+module.exports = { mount, todo, save, shortKey, ensureKey };
