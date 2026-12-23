@@ -488,3 +488,19 @@ table.iss td{vertical-align:top}
 .fn-row:last-child{border-bottom:0}
 .fn-pick{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
 .fn-ok .badge{margin:2px 2px 0 0;display:inline-block}
+
+/* Nhắc nhở gọn (23/12) */
+.rm-top{justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:8px}
+.rm-tabs{margin:0}
+[data-rp][hidden]{display:none!important}
+.rm-row{display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--line,#eee)}
+.rm-row:last-child{border-bottom:0}
+.rm-row.done{opacity:.5}
+.rm-main{flex:1;min-width:0}
+.rm-act{display:flex;gap:4px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+.rm-act .small{white-space:nowrap}
+.rm-done{margin-top:6px}.rm-done summary{cursor:pointer;color:var(--muted,#888);font-size:13px;padding:4px 0}
+@media (max-width:640px){.rm-row{flex-wrap:wrap}.rm-act{width:100%;justify-content:flex-start}}
+.rm-bk{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 14px}
+.rm-act a.btn{text-decoration:none}
+@media (max-width:640px){.rm-tabs{flex-wrap:nowrap;overflow-x:auto;width:100%;padding-bottom:2px}.rm-tabs .chip{flex:none}}

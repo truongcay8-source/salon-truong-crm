@@ -30,3 +30,19 @@ test('tỷ lệ 1:1,5, oxi ghi %, hóa chất chưa khai dung tích thì cảnh 
   r = parseFormula('jaas 8.0 40ml', M);
   assert.equal(r.lines.length, 0); assert.match(r.warn[0], /dung tích/);
 });
+
+test('nhiều màu: lượng đứng trước màu, gõ sai nhẹ, oxi tính theo từng bước', () => {
+  const N = [...M, { id: 6, name: 'Màu số 4.14', kind: 'service', size: 60, size_unit: 'ml', formula_keys: '4.14' },
+    { id: 7, name: 'Màu số 44.0', kind: 'service', size: 60, size_unit: 'ml', formula_keys: '44.0' },
+    { id: 8, name: 'Activator 30vol', kind: 'service', size: 900, size_unit: 'ml' }];
+  const by = (r) => Object.fromEntries(r.lines.map((l) => [l.material_id, l.amt]));
+  // "Chấm chân 22ml 44,0+23 ml 4,14+oxi 20": lượng trước, số thập phân dấu phẩy
+  let r = parseFormula('Chấm chân 22ml 44,0+23 ml 4,14+oxi 20. Để 40’.', N);
+  assert.deepEqual(by(r), { 7: 22, 6: 23, 3: 45 }); assert.equal(r.unknown.length, 0);
+  // dính liền "40ml4.14", 2 bước 2 loại oxi
+  r = parseFormula('40ml4.14+20ml 44.0+ oxi 20 cách chân. Còn lại màu thêm 10ml 4.14+oxi 30 chấm chân', N);
+  assert.deepEqual(by(r), { 6: 50, 7: 20, 3: 60, 8: 10 });
+  // gõ sai "cobbalt" vẫn ra Addicthy (mã cobalt), "oxic20" vẫn là oxi 20
+  r = parseFormula('9cobbalt 10ml oxic20', N);
+  assert.deepEqual(by(r), { 2: 10, 3: 10 });
+});
