@@ -14,6 +14,8 @@
     const mats = (materials || []).filter((m) => m.kind !== 'retail' && m.active !== 0);
     const keyed = [];
     for (const m of mats) for (const k of String(m.formula_keys || '').split(',')) { const s = squash(k); if (s.length >= 2) keyed.push({ k: s, m }); }
+    // Mã hàng kho (VT0123) cũng đọc được: trang Ghi công thức chọn tuýp chưa có mã viết tắt thì chèn mã hàng
+    for (const m of mats) { const s = squash(m.code); if (s.length >= 4) keyed.push({ k: s, m }); }
     keyed.sort((a, b) => b.k.length - a.k.length);
     const def = mats.find((m) => m.formula_default);
     const oxiMat = (vol) => mats.find((m) => { const x = fold(m.name).match(/(\d+)\s*vol/); return x && Number(x[1]) === vol && /activator|oxi|oxy|tro nhuom|developer/.test(fold(m.name)); });

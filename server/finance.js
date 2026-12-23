@@ -14,7 +14,7 @@ const { parseFormula } = require('../public/formula.js');
 function headCost(from, to, rate) {
   const stock = require('./stock');
   try { stock.syncFormulaUse(true); } catch (e) { console.error('Tự trừ kho theo công thức lỗi:', e.message); }
-  const mats = db.prepare('SELECT id, name, kind, size, size_unit, formula_keys, formula_default, active FROM materials').all();
+  const mats = db.prepare('SELECT id, code, name, kind, size, size_unit, formula_keys, formula_default, active FROM materials').all();
   const byId = new Map(mats.map((m) => [m.id, m]));
   const cache = new Map();
   const ac = (id) => { if (!cache.has(id)) cache.set(id, stock.avgCost(id)); return cache.get(id); };
