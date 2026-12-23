@@ -3603,6 +3603,9 @@ function showImport(r, sel) {
         ${s.appointments_past_skipped ? `<div class="stat-line"><span>Lịch ngày đã qua (bỏ qua)</span><b>${s.appointments_past_skipped}</b></div>` : ''}
         ${s.appointments_skipped ? `<div class="stat-line"><span>Lịch đã có (cập nhật theo màu ô)</span><b>${s.appointments_skipped}</b></div>` : ''}
         ${s.appointments_cancelled ? `<div class="stat-line"><span>🟥 Ô đỏ → khách hủy / thợ nghỉ</span><b>${s.appointments_cancelled}</b></div>` : ''}
+        ${s.appointments_renamed ? `<div class="stat-line"><span>Ô đổi tên khách → sửa đúng lịch ở giờ đó</span><b>${s.appointments_renamed}</b></div>` : ''}
+        ${s.appointments_removed ? `<div class="stat-line"><span>Ô đã xóa khỏi sổ → hủy lịch</span><b>${s.appointments_removed}</b></div>` : ''}
+        ${s.appointments_red_skipped ? `<div class="stat-line"><span>Ô đỏ chưa có lịch → bỏ qua</span><b>${s.appointments_red_skipped}</b></div>` : ''}
         ${Object.entries(s.pay_colors || {}).map(([k, n]) => `<div class="stat-line"><span>${k === 'Tiền mặt' ? '🟩' : k === 'Chuyển khoản' ? '🟨' : '🩷'} ${esc(k)}</span><b>${n}</b></div>`).join('')}
         ${s.visits_paid_set ? `<div class="stat-line"><span>Lượt làm được ghi hình thức thanh toán</span><b>${s.visits_paid_set}</b></div>` : ''}
         ${s.visits_assistant_set ? `<div class="stat-line"><span>Lượt làm được ghi người phụ (tên trong ngoặc)</span><b>${s.visits_assistant_set}</b></div>` : ''}

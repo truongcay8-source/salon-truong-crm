@@ -1118,6 +1118,45 @@ test('Sổ đặt lịch: sửa chữ ô / đổi giờ không tạo lịch trù
   db.prepare('DELETE FROM appointments WHERE date=?').run(D);
 });
 
+test('Sổ đặt lịch: sửa tên trong ô giờ → đổi đúng lịch; ô đỏ chưa có lịch → bỏ qua; xóa ô → hủy; bỏ đỏ → đặt lại', async () => {
+  const ExcelJS = require('exceljs'); const I = require('../server/importer');
+  const owner = db.prepare("SELECT id, full_name, role FROM users WHERE role='owner' ORDER BY id").get();
+  const D = '2030-12-06';
+  const book = async (cells, red = []) => {
+    const wb = new ExcelJS.Workbook(); const ws = wb.addWorksheet('Tháng 12');
+    ws.getCell('B1').value = new Date(Date.UTC(2030, 11, 6)); ws.getCell('A2').value = 'Giờ'; ws.getCell('B2').value = 'Dương'; ws.getCell('C2').value = 'Thu';
+    ['13:00', '14:00', '15:00'].forEach((t, i) => { ws.getCell('A' + (3 + i)).value = t; });
+    for (const [ref, v] of Object.entries(cells)) ws.getCell(ref).value = v;
+    for (const ref of red) ws.getCell(ref).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFF0000' } };
+    return I.importWorkbook(Buffer.from(await wb.xlsx.writeBuffer()), { bookMoney: false }, owner);
+  };
+  const all = () => db.prepare('SELECT * FROM appointments WHERE date=? ORDER BY id').all(D);
+  const live = () => all().filter((a) => a.status !== 'cancelled');
+  await book({ B3: 'C Lan 0912000111', B4: 'A Nam' });
+  assert.equal(live().length, 2);
+  const lanId = live()[0].id;
+  let r = await book({ B3: 'C Hoa 0912000222', B4: 'A Nam' });
+  assert.equal(live().length, 2, 'đổi tên khách trong ô 13h → không thêm lịch');
+  assert.equal(all().length, 2);
+  const a13 = all().find((a) => a.time === '13:00');
+  assert.equal(a13.id, lanId); assert.equal(a13.note, 'C Hoa 0912000222');
+  assert.equal(r.summary.appointments_renamed, 1);
+  r = await book({ B3: 'C Hoa 0912000222', B4: 'A Nam', C5: 'Thu nghỉ' }, ['C5']);
+  assert.equal(all().length, 2, 'ô đỏ chưa có lịch → không tạo lịch đã hủy');
+  await book({ B3: 'C Hoa 0912000222', B4: 'A Nam' }, ['B4']);
+  assert.equal(all().find((a) => a.time === '14:00').status, 'cancelled', 'ô có lịch bị tô đỏ → hủy');
+  await book({ B3: 'C Hoa 0912000222', B4: 'A Nam' });
+  assert.equal(all().find((a) => a.time === '14:00').status, 'booked', 'bỏ tô đỏ → đặt lại');
+  r = await book({ B3: 'C Hoa 0912000222' });
+  const a14 = all().find((a) => a.time === '14:00');
+  assert.equal(a14.status, 'cancelled'); assert.match(a14.cancel_reason, /xóa khỏi sổ/);
+  assert.equal(r.summary.appointments_removed, 1);
+  db.prepare('UPDATE appointments SET manual_edit=1 WHERE id=?').run(a13.id);
+  await book({ B4: 'A Nam' });
+  assert.equal(all().find((a) => a.id === a13.id).status, 'booked', 'lịch đã sửa trên app → không tự hủy');
+  db.prepare('DELETE FROM appointments WHERE date=?').run(D);
+});
+
 test('Thưởng DS lũy tiến từng phần: DS 69tr với bậc 40/60/80/100tr = 2/4/6/8% → 760k', () => {
   const { progressive } = require('../server/payroll');
   const t = [[40e6, .02], [60e6, .04], [80e6, .06], [100e6, .08]].map(([from, pct]) => ({ from, pct }));

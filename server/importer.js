@@ -859,7 +859,24 @@ async function importWorkbook(buffer, opts, user) {
               dup = mv;
             }
           }
+          // Vinh 23/12: sổ SỬA TÊN trong cùng ô giờ (khách khác vào chỗ đó) → đổi đúng lịch ở ô đó, không tạo lịch thứ 2
+          if (!dup && !cancelled && b.date >= t) {
+            const texts = new Set(b.entries.map((x) => x.text));
+            const rn = db.prepare(`SELECT id, status, pay_note, note, customer_id, guest_name, guest_phone, manual_edit FROM appointments WHERE date=? AND time=? AND IFNULL(staff_id,0)=IFNULL(?,0)
+                AND from_book=1 AND manual_edit=0 AND visit_id IS NULL AND status IN ('booked','cancelled') ORDER BY id`).all(b.date, e.time, e.staffId)
+              .find((a) => !claimed.has(a.id) && !texts.has(a.note));
+            if (rn) {
+              db.prepare("UPDATE appointments SET customer_id=?, guest_name=?, guest_phone=?, note=?, status='booked', cancel_reason=NULL, pay_note=?, assistant_id=? WHERE id=?")
+                .run(hit ? hit.id : null, hit ? null : name, hit ? null : phone, e.text, pay, asst, rn.id);
+              summary.appointments_renamed = (summary.appointments_renamed || 0) + 1;
+              claimed.add(rn.id); e.renamed = rn.id;
+              continue;
+            }
+          }
+          // Ô đỏ (khách hủy / thợ nghỉ) mà app chưa có lịch → bỏ qua, không tạo lịch "Đã hủy" cho rối
+          if (!dup && cancelled) { summary.appointments_cancelled--; summary.appointments_red_skipped = (summary.appointments_red_skipped || 0) + 1; continue; }
           if (dup) claimed.add(dup.id);
+          if (dup) db.prepare('UPDATE appointments SET from_book=1 WHERE id=?').run(dup.id);
           let apptId;
           if (dup && hit) db.prepare('UPDATE appointments SET customer_id=COALESCE(customer_id,?) WHERE id=?').run(hit.id, dup.id);
           if (dup) {
@@ -868,16 +885,20 @@ async function importWorkbook(buffer, opts, user) {
             // Lịch đã sửa trên app (thêm dịch vụ, đổi ghi chú…) → sổ không ghi đè nữa
             if (dup.note !== e.text && !dup.manual_edit) db.prepare('UPDATE appointments SET note=? WHERE id=?').run(e.text, dup.id);
             if (cancelled && dup.status !== 'cancelled' && !dup.manual_edit) db.prepare("UPDATE appointments SET status='cancelled', cancel_reason=COALESCE(cancel_reason,?) WHERE id=?").run(reason, dup.id);
+            // Ô hết đỏ (bỏ tô) → lịch đặt lại (chỉ lịch do sổ hủy, ngày hôm nay trở đi)
+            if (!cancelled && dup.status === 'cancelled' && !dup.manual_edit && b.date >= t)
+              db.prepare("UPDATE appointments SET status='booked', cancel_reason=NULL WHERE id=? AND (cancel_reason LIKE 'Ô đỏ%' OR cancel_reason LIKE 'Ô đã xóa%')").run(dup.id);
             // Lãnh đạo đã bấm "Đã thu" trong app → giữ, sổ còn màu hồng cũng không đổi lại thành chưa thanh toán
             const appPaid = dup.pay_note && dup.pay_note !== 'Chưa thanh toán';
             if (pay !== dup.pay_note && (pay || dup.pay_note) && !(appPaid && (!pay || pay === 'Chưa thanh toán'))) db.prepare('UPDATE appointments SET pay_note=? WHERE id=?').run(pay, dup.id);
             if (asst) db.prepare('UPDATE appointments SET assistant_id=? WHERE id=? AND assistant_id IS NULL').run(asst, dup.id);
             summary.appointments_skipped++;
           } else {
-            apptId = db.prepare('INSERT INTO appointments(customer_id,guest_name,guest_phone,staff_id,date,time,service,status,note,created_by,cancel_reason,pay_note,assistant_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)')
+            apptId = db.prepare('INSERT INTO appointments(customer_id,guest_name,guest_phone,staff_id,date,time,service,status,note,created_by,cancel_reason,pay_note,assistant_id,from_book) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,1)')
               .run(hit ? hit.id : null, hit ? null : name, hit ? null : phone, e.staffId, b.date, e.time, null, status, e.text, user.id, reason, pay, asst).lastInsertRowid;
             summary.appointments_created++;
             if (hit) summary.appointments_linked++;
+            claimed.add(apptId);
           }
           // Cập nhật lượt làm đã nhập cùng ngày/giờ/thợ/khách (chỉ khi khớp đúng 1 lượt)
           if (b.date < t && !cancelled && ((pay && pay !== 'Chưa thanh toán') || asst)) {
@@ -900,6 +921,12 @@ async function importWorkbook(buffer, opts, user) {
             }
           }
           e.apptId = apptId;
+        }
+        // Ô bị XÓA hẳn khỏi sổ (không tô đỏ) → lịch từ sổ hôm nay trở đi tự hủy (lịch sửa trên app / đã có hóa đơn giữ nguyên)
+        if (b.date >= t && b.entries.length) {
+          const gone = db.prepare(`SELECT id FROM appointments WHERE date=? AND from_book=1 AND manual_edit=0 AND visit_id IS NULL AND status='booked'`).all(b.date).filter((a) => !claimed.has(a.id));
+          for (const a of gone) db.prepare("UPDATE appointments SET status='cancelled', cancel_reason='Ô đã xóa khỏi sổ đặt lịch' WHERE id=?").run(a.id);
+          if (gone.length) summary.appointments_removed = (summary.appointments_removed || 0) + gone.length;
         }
         if (money) bookVisits(b);
       }
