@@ -71,6 +71,7 @@ function compute(month) {
   const tips = tipReport(month);
   const params = new Map(db.prepare('SELECT * FROM payroll_params').all().map((p) => [p.user_id, p]));
   const inputs = new Map(db.prepare('SELECT * FROM payroll_inputs WHERE month=?').all(month).map((p) => [p.user_id, p]));
+  const adv = require('./advances').byUser(month);
   const att = new Map(db.prepare("SELECT user_id, COUNT(DISTINCT date) n FROM attendance WHERE kind='in' AND date BETWEEN ? AND ? GROUP BY user_id").all(from, to).map((r) => [r.user_id, r.n]));
   const offs = new Map();
   for (const o of db.prepare("SELECT user_id, from_time, to_time FROM staff_off WHERE status='approved' AND date BETWEEN ? AND ?").all(from, to)) {
@@ -79,6 +80,7 @@ function compute(month) {
   const users = db.prepare("SELECT id, full_name, level FROM users WHERE active=1 AND works<>0 ORDER BY CASE level WHEN 'Director' THEN 0 WHEN 'Senior' THEN 1 WHEN 'Stylist' THEN 2 WHEN 'Junior' THEN 3 ELSE 4 END, id").all();
   const ids = new Set(users.map((u) => u.id));
   for (const r of sales.rows) if (!ids.has(r.user_id) && (r.total_commission || r.sales)) { users.push({ id: r.user_id, full_name: r.name, level: r.level }); ids.add(r.user_id); }
+  for (const [uid] of adv) if (!ids.has(uid)) { const u = db.prepare('SELECT id, full_name, level FROM users WHERE id=?').get(uid); if (u) { users.push(u); ids.add(uid); } }
   for (const t of tips.shares) if (!ids.has(t.user_id) && t.amount) { users.push({ id: t.user_id, full_name: t.name }); ids.add(t.user_id); }
   const rows = users.map((u) => {
     const p = params.get(u.id) || { base_salary: 0, std_days: 26, allowance: 0, error_penalty: 0, kpi_max: 0, bonus_tiers: null, floor_amount: 0, floor_until: null, floor_kpi_min: 0.7 };
@@ -104,21 +106,28 @@ function compute(month) {
     const floorOn = p.floor_amount > 0 && (!p.floor_until || from <= p.floor_until) && kpiPct >= (p.floor_kpi_min || 0);
     const topup = floorOn && subtotal < p.floor_amount ? p.floor_amount - subtotal : 0;
     const tipShared = t.shared || 0, tipPrivate = t.private || 0;
-    const plus = inp.plus || 0, minus = inp.minus || 0, advance = inp.advance || 0;
+    // Ứng lương = các lần ứng ghi trong tháng (sổ ứng) + số nhập tay ở phiếu (ứng cũ / khác)
+    const A = adv.get(u.id) || { total: 0, rows: [] };
+    const advManual = inp.advance || 0;
+    const plus = inp.plus || 0, minus = inp.minus || 0, advance = advManual + A.total;
     const warranty = s.warranty_penalty || 0; // Vinh 26/11: làm lại bảo hành lỗi kỹ thuật – thợ chịu giá cốt (phương án C)
     const net = subtotal + topup + tipShared + tipPrivate + plus - minus - advance - warranty;
+    // Tip trả riêng mùng 5 → khoản mùng 10 = thực nhận − tip. Riêng tháng nhập từ Excel cũ (ứng = tip đã trả) thì tip đã trừ trong ứng rồi.
+    const tipInAdvance = /ứng = tip đã trả/.test(inp.note || '');
+    const tip5 = tipInAdvance ? 0 : (t.paid_amount != null ? t.paid_amount : tipShared + tipPrivate);
+    const due10 = net - tip5;
     return {
       user_id: u.id, name: u.full_name, level: u.level || null, has_params: params.has(u.id),
-      params: { ...p, bonus_tiers: tiers }, input: { days: inp.days ?? null, kpi_pct: inp.kpi_pct ?? null, errors: inp.errors || 0, advance, plus, minus, note: inp.note || '' },
+      params: { ...p, bonus_tiers: tiers }, input: { days: inp.days ?? null, kpi_pct: inp.kpi_pct ?? null, errors: inp.errors || 0, advance: advManual, plus, minus, note: inp.note || '' },
       days, days_auto: daysAuto, days_source: inp.days != null ? 'nhập tay' : att.has(u.id) ? 'chấm công' : 'công chuẩn − ngày off', std_days: std, kpi_pct: kpiPct,
       sales: s.sales || 0, bonus_sales: bonusSales, gift_sales: s.gift_sales || 0, family_sales: s.family_sales || 0, by_group: s.by_group || {}, main_count: s.main_count || 0, assist_count: s.assist_count || 0,
       base, allowance, commission_detail: c, commission, bonus_pct: bonusPct, bonus, bonus_parts: prog.parts, kpi, subtotal, floor_topup: topup,
-      tip_shared: tipShared, tip_private: tipPrivate, plus, minus, advance, warranty, warranty_list: s.warranty_list || [], net,
+      tip_shared: tipShared, tip_private: tipPrivate, plus, minus, advance, advance_manual: advManual, advance_list: A.rows, advance_logged: A.total, tip5, tip_paid: t.paid_amount != null, due10, warranty, warranty_list: s.warranty_list || [], net,
     };
   });
   const sum = (k) => rows.reduce((a, r) => a + (r[k] || 0), 0);
   return { month, from, to, rows, totals: { base: sum('base'), allowance: sum('allowance'), commission: sum('commission'), bonus: sum('bonus'), kpi: sum('kpi'),
-    floor_topup: sum('floor_topup'), tips: sum('tip_shared') + sum('tip_private'), advance: sum('advance'), net: sum('net') },
+    floor_topup: sum('floor_topup'), tips: sum('tip_shared') + sum('tip_private'), advance: sum('advance'), net: sum('net'), tip5: sum('tip5'), due10: sum('due10') },
     service_sales: sales.summary ? sales.summary.service_sales : 0, money_in: sales.summary ? sales.summary.money_in : 0 };
 }
 
@@ -194,13 +203,20 @@ function mount(app, { OWNER }) {
     const ws = wb.addWorksheet('Bảng lương ' + month, { views: [{ state: 'frozen', ySplit: 1, xSplit: 1 }] });
     const cols = [['Nhân viên', 'name', 18], ['Ngày công', 'days', 10], ['Lương cứng', 'base'], ['Phụ cấp', 'allowance'], ['HH dịch vụ', 'c_service'], ['HH phụ', 'c_assist'],
       ['HH bán thẻ', 'c_card'], ['Phụ thu', 'c_surcharge'], ['DS tính thưởng', 'bonus_sales'], ['% thưởng', 'bonus_pct', 9], ['Thưởng DS', 'bonus'], ['Thưởng KPI', 'kpi'],
-      ['Bù sàn', 'floor_topup'], ['Tip chung', 'tip_shared'], ['Tip riêng', 'tip_private'], ['Cộng khác', 'plus'], ['Trừ khác', 'minus'], ['Ứng lương', 'advance'], ['THỰC NHẬN', 'net'], ['Ghi chú', 'note', 30]];
+      ['Bù sàn', 'floor_topup'], ['Tip chung', 'tip_shared'], ['Tip riêng', 'tip_private'], ['Cộng khác', 'plus'], ['Trừ khác', 'minus'], ['Ứng lương', 'advance'], ['THỰC NHẬN', 'net'], ['Tip trả mùng 5', 'tip5'], ['CÒN TRẢ MÙNG 10', 'due10'], ['Ghi chú', 'note', 30]];
     ws.columns = cols.map(([header, key, width]) => ({ header, key, width: width || 14, style: ['name', 'note', 'days', 'bonus_pct'].includes(key) ? {} : { numFmt: '#,##0' } }));
     ws.getRow(1).font = { bold: true };
     for (const x of r.rows) ws.addRow({ ...x, c_service: x.commission_detail.service, c_assist: x.commission_detail.assist, c_card: x.commission_detail.card, c_surcharge: x.commission_detail.surcharge,
       bonus_pct: x.bonus_pct ? Math.round(x.bonus_pct * 1000) / 10 + '%' : '', note: x.input.note });
-    const tot = ws.addRow({ name: 'TỔNG', net: r.totals.net, base: r.totals.base, allowance: r.totals.allowance, bonus: r.totals.bonus, kpi: r.totals.kpi, floor_topup: r.totals.floor_topup, advance: r.totals.advance });
+    const tot = ws.addRow({ name: 'TỔNG', net: r.totals.net, base: r.totals.base, allowance: r.totals.allowance, bonus: r.totals.bonus, kpi: r.totals.kpi, floor_topup: r.totals.floor_topup, advance: r.totals.advance, tip5: r.totals.tip5, due10: r.totals.due10 });
     tot.font = { bold: true };
+    const advs = r.rows.flatMap((x) => (x.advance_list || []).map((a) => ({ ...a, name: x.name })));
+    if (advs.length) {
+      const wa = wb.addWorksheet('Ứng lương ' + month);
+      wa.columns = [{ header: 'Ngày', key: 'date', width: 12 }, { header: 'Nhân viên', key: 'name', width: 18 }, { header: 'Số tiền', key: 'amount', width: 14, style: { numFmt: '#,##0' } }, { header: 'Đưa bằng', key: 'method_label', width: 16 }, { header: 'Ghi chú', key: 'note', width: 30 }];
+      wa.getRow(1).font = { bold: true };
+      advs.forEach((a) => wa.addRow(a));
+    }
     if (r.locked) ws.addRow({ name: `Đã chốt ${r.locked.at}${r.locked.by ? ' · ' + r.locked.by : ''}` });
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', `attachment; filename="bang-luong-${month}.xlsx"`);
@@ -271,7 +287,7 @@ async function importPayroll(buffer, month, user, { apply = false, lock = false 
       if (r.error) continue;
       const a = c.rows.find((y) => y.user_id === r.user_id) || { net: 0, commission: 0, tip_shared: 0, tip_private: 0 };
       const p = r.x;
-      const adj = Math.round(p.total) - a.net; // net lúc này = tổng thu nhập theo app (chưa cộng/trừ/ứng)
+      const adj = Math.round(p.total) - (a.net + (a.advance_logged || 0)); // net + ứng sổ = tổng thu nhập theo app (chưa cộng/trừ/ứng)
       const advance = Math.round(p.tip_paid || 0);
       const parts = [];
       if (p.plus_excel) parts.push('cộng khác ' + Math.round(p.plus_excel).toLocaleString('vi-VN'));
@@ -282,7 +298,7 @@ async function importPayroll(buffer, month, user, { apply = false, lock = false 
       const note = 'Theo Excel ' + month + (parts.length ? ': ' + parts.join('; ') : '') + (advance ? ' · ứng = tip đã trả' : '');
       db.prepare('UPDATE payroll_inputs SET plus=?, minus=?, advance=?, note=? WHERE month=? AND user_id=?').run(Math.max(0, adj), Math.max(0, -adj), advance, note, month, r.user_id);
       Object.assign(r, { app_commission: a.commission, app_tips: a.tip_shared + a.tip_private, app_total: a.net, excel_commission: p.commission, excel_tips: p.tips,
-        excel_total: Math.round(p.total), plus: Math.max(0, adj), minus: Math.max(0, -adj), advance, net: Math.round(p.total) - advance, excel_due: p.due != null ? Math.round(p.due) : null, note });
+        excel_total: Math.round(p.total), plus: Math.max(0, adj), minus: Math.max(0, -adj), advance, net: Math.round(p.total) - advance - (a.advance_logged || 0), advance_logged: a.advance_logged || 0, excel_due: p.due != null ? Math.round(p.due) : null, note });
       delete r.x;
     }
     if (apply) {
@@ -294,4 +310,4 @@ async function importPayroll(buffer, month, user, { apply = false, lock = false 
   return { month, sheet: x.sheet, rows, applied: apply, locked: apply && lock && !rows.some((r) => r.error) };
 }
 
-module.exports = { mount, compute, payroll, parseTiers, progressive, importPayroll };
+module.exports = { mount, compute, payroll, notLocked, parseTiers, progressive, importPayroll };
