@@ -270,6 +270,7 @@ const PAGES = [
   ['offs', 'Lịch off', 'sun', () => true, 'Nhân viên'],
   ['tips', 'Chia tip', 'gift', () => true, 'Nhân viên'],
   ['payroll', 'Bảng lương', 'wallet', () => isOwner(), 'Nhân viên'],
+  ['myadvance', 'Ứng lương của tôi', 'wallet', () => !isOwner(), 'Nhân viên'],
   ['stock', 'Kho hàng', 'box', () => isMgr() || S.me.stock_view, 'Kho & chi tiêu'],
   ['expenses', 'Chi & quỹ tiền mặt', 'cash', () => true, 'Kho & chi tiêu'],
   ['excel', 'Nhập / Xuất Excel', 'swap', isMgr, 'Hệ thống'],
@@ -3689,6 +3690,22 @@ function payParams(x, after) {
     toast('Đã lưu cài đặt lương'); closeModal(); after(); }); };
 }
 
+// Nhân viên xem các lần ứng lương của chính mình (chỉ xem)
+VIEWS.myadvance = async (main) => {
+  const month = S.params.month || S.today.slice(0, 7);
+  const r = await api('/advances/mine?month=' + month);
+  const shift = (n) => { const [y, m] = month.split('-').map(Number); const d = new Date(Date.UTC(y, m - 1 + n, 1)); return d.toISOString().slice(0, 7); };
+  main.innerHTML = header('Ứng lương của tôi', 'Các lần bạn ứng trước lương trong tháng. Số này được trừ vào lương, phần còn lại trả mùng 10 tháng sau.') +
+    `<div class="card"><div class="row"><button class="btn sm" id="pm">‹</button><input type="month" id="mo" value="${month}" style="width:auto"><button class="btn sm" id="nm">›</button></div></div>
+    <div class="grid kpis"><div class="kpi"><div class="l">Đã ứng tháng ${month.slice(5)}/${month.slice(0, 4)}</div><div class="v">${money(r.total)}</div><div class="s">${r.rows.length} lần</div></div></div>
+    <div class="card">${r.rows.length || r.other ? `<div class="table-wrap"><table><thead><tr><th>Ngày</th><th class="num">Số tiền</th><th>Nhận bằng</th><th>Ghi chú</th></tr></thead><tbody>
+      ${r.rows.map((a) => `<tr><td>${dmy(a.date)}</td><td class="num"><b>${money(a.amount)}</b></td><td>${esc(a.method_label)}</td><td class="small">${esc(a.note || '')}</td></tr>`).join('')}
+      ${r.other ? `<tr><td>—</td><td class="num"><b>${money(r.other)}</b></td><td>Ứng khác</td><td></td></tr>` : ''}</tbody></table></div>`
+      : '<div class="empty">Tháng này bạn chưa ứng lương.</div>'}
+      <div class="small muted" style="margin-top:6px">Thấy sai số tiền thì báo anh/chị quản lý để sửa.</div></div>`;
+  const go2 = (m) => go('myadvance', { month: m });
+  $('#pm').onclick = () => go2(shift(-1)); $('#nm').onclick = () => go2(shift(1)); $('#mo').onchange = (e) => e.target.value && go2(e.target.value);
+};
 VIEWS.tips = async (main) => {
   const month = S.params.month || S.today.slice(0, 7);
   const r = await api('/tips?month=' + month);

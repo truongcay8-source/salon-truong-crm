@@ -415,6 +415,12 @@ test('ứng lương: ghi từng lần, trừ vào lương, còn trả mùng 10 =
   const s = client();
   assert.equal((await s.post('/login', { username: 'thu', password: 'moi-thu' })).status, 200);
   assert.equal((await s.get('/advances?month=2026-09')).status, 403);
+  const mine = (await s.get('/advances/mine?month=2026-09')).data;
+  assert.equal(mine.rows.length, 2, 'nhân viên thấy các lần ứng của mình');
+  assert.equal(mine.total, 1800000, 'gồm cả ứng khác nhập tay');
+  const d = client();
+  assert.equal((await d.post('/login', { username: 'truong', password: 'moi-truong' })).status, 200);
+  assert.equal((await d.get('/advances/mine?month=2026-09')).data.rows.length, 0, 'không thấy ứng của người khác');
   assert.equal((await s.post('/advances', { user_id: thu, amount: 100000 })).status, 403);
   // Chốt tháng → không thêm/xóa được
   assert.equal((await o.post('/payroll/lock', { month: '2026-09' })).status, 200);

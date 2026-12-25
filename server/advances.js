@@ -50,6 +50,16 @@ function boxOnDate(date) {
 
 function mount(app, { OWNER }) {
   const payroll = () => require('./payroll');
+  // Nhân viên (kể cả quản lý) xem các lần ứng của CHÍNH MÌNH – chỉ xem, không thấy người khác/bảng lương
+  app.get('/api/advances/mine', (req, res) => {
+    const month = isMonth(req.query.month) ? req.query.month : L.today().slice(0, 7);
+    const rows = db.prepare(`SELECT id, date, amount, method, note FROM salary_advances WHERE deleted=0 AND month=? AND user_id=? ORDER BY date, id`).all(month, req.user.id)
+      .map((a) => ({ ...a, method_label: a.method === 'ck' ? 'Chuyển khoản' : 'Tiền mặt' }));
+    const manual = (db.prepare('SELECT advance FROM payroll_inputs WHERE month=? AND user_id=?').get(month, req.user.id) || {}).advance || 0;
+    const tipNote = /ứng = tip đã trả/.test((db.prepare('SELECT note FROM payroll_inputs WHERE month=? AND user_id=?').get(month, req.user.id) || {}).note || '');
+    const other = tipNote ? 0 : manual; // tháng nhập Excel cũ: "ứng" là tip đã trả, không phải ứng lương
+    res.json({ month, rows, other, total: rows.reduce((t, a) => t + a.amount, 0) + other });
+  });
   app.get('/api/advances', OWNER, (req, res) => {
     const month = isMonth(req.query.month) ? req.query.month : L.today().slice(0, 7);
     res.json(list(month));
