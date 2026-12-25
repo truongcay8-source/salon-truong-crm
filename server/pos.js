@@ -64,8 +64,11 @@ function expectedCash(date) {
   const income = visits + tips + cards + debts;
   const swapRows = db.prepare('SELECT s.id, s.amount, s.method, s.note, u.full_name by_name FROM cash_swaps s LEFT JOIN users u ON u.id=s.created_by WHERE s.date=? ORDER BY s.id').all(date);
   lent += swapRows.reduce((s, x) => s + x.amount, 0);
-  const total = float + topup + income - spent - reimb - lent;
-  return { float, target, topup, visits, tips, cards, debts, income, spent, spent_rows: spentRows, reimb, lent, swap_rows: swapRows, total, keep: Math.min(total, target), handover: Math.max(0, total - target), short: Math.max(0, target - total), invoices: n };
+  // Ứng lương tiền mặt lấy từ két (sổ ứng lương ở Bảng lương)
+  const advRows = require('./advances').boxOnDate(date);
+  const advances = advRows.reduce((s, x) => s + x.amount, 0);
+  const total = float + topup + income - spent - reimb - lent - advances;
+  return { advances, advance_rows: advRows, float, target, topup, visits, tips, cards, debts, income, spent, spent_rows: spentRows, reimb, lent, swap_rows: swapRows, total, keep: Math.min(total, target), handover: Math.max(0, total - target), short: Math.max(0, target - total), invoices: n };
 }
 
 function board(date, user) {

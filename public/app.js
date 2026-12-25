@@ -270,6 +270,7 @@ const PAGES = [
   ['offs', 'Lịch off', 'sun', () => true, 'Nhân viên'],
   ['tips', 'Chia tip', 'gift', () => true, 'Nhân viên'],
   ['payroll', 'Bảng lương', 'wallet', () => isOwner(), 'Nhân viên'],
+  ['myadvance', 'Ứng lương của tôi', 'wallet', () => !isOwner(), 'Nhân viên'],
   ['stock', 'Kho hàng', 'box', () => isMgr() || S.me.stock_view, 'Kho & chi tiêu'],
   ['expenses', 'Chi & quỹ tiền mặt', 'cash', () => true, 'Kho & chi tiêu'],
   ['excel', 'Nhập / Xuất Excel', 'swap', isMgr, 'Hệ thống'],
@@ -834,6 +835,7 @@ VIEWS.pos = async (main) => {
       ${C.cards ? `<div class="stat-line"><span>+ Bán thẻ tiền mặt</span><b>${money(C.cards)}</b></div>` : ''}
       ${C.debts ? `<div class="stat-line"><span>+ Thu nợ tiền mặt</span><b>${money(C.debts)}</b></div>` : ''}
       <div class="stat-line"><span>− Chi lấy từ két${C.spent_rows.length ? ` <span class="small muted">${C.spent_rows.map((x) => esc(x.note || '') + ' ' + money(x.amount) + (x.by_name ? ' (' + esc(x.by_name) + ')' : '') + (x.status === 'pending' ? ' ⏳' : '')).join(' · ')}</span>` : ''}</span><b>${money(C.spent + C.reimb)}</b></div>
+      ${C.advances ? `<div class="stat-line"><span>− Ứng lương tiền mặt <span class="small muted">${C.advance_rows.map((x) => esc(x.name) + ' ' + money(x.amount)).join(' · ')}</span></span><b>${money(C.advances)}</b></div>` : ''}
       ${C.lent ? `<div class="stat-line"><span>− Đưa khách tiền mặt, khách đã CK lại (đổi tiền / mượn)${C.swap_rows.length ? ` <span class="small muted">${C.swap_rows.map((x) => esc(x.note || x.method) + ' ' + money(x.amount) + ` <a href="#" data-swdel="${x.id}" title="Xóa ghi nhầm">✕</a>`).join(' · ')}</span>` : ''}</span><b>${money(C.lent)}</b></div>` : ''}
       <div class="stat-line"><span><b>Máy tính phải có</b></span><b>${money(C.total)}</b></div>
       <div class="stat-line"><span>→ Để lại quỹ cho hôm sau</span><b>${money(C.keep)}</b></div>${C.short ? `<div class="small warn-t">Tiền mặt hôm nay chưa đủ ${money(C.target)} → quỹ hôm sau thiếu ${money(C.short)}, bấm Nạp quỹ nếu muốn bù.</div>` : ''}
@@ -3539,20 +3541,26 @@ VIEWS.payroll = async (main) => {
   const r = await api('/payroll?month=' + month);
   const shift = (n) => { const [y, m] = month.split('-').map(Number); const d = new Date(Date.UTC(y, m - 1 + n, 1)); return d.toISOString().slice(0, 7); };
   const T = r.totals;
+  const advAll = r.rows.flatMap((x) => (x.advance_list || []).map((a) => ({ ...a, name: x.name, user_id: x.user_id }))).sort((a, b) => (a.date + String(a.id).padStart(8, '0')).localeCompare(b.date + String(b.id).padStart(8, '0')));
   main.innerHTML = header('💰 Bảng lương', 'Chỉ tài khoản Lãnh đạo thấy trang này. Hoa hồng, phụ thu, thẻ, tip lấy thẳng từ hóa đơn.',
     `<button class="btn" id="pxl">📥 Xuất Excel</button>${r.locked ? '' : '<button class="btn" id="pimp2">📤 Nhập từ Excel</button><button class="btn" id="pimp">Nhập file lương cũ</button>'}${r.locked ? '<button class="btn" id="unlock">🔓 Mở chốt</button>' : '<button class="btn primary" id="lock">🔒 Chốt lương tháng</button>'}`) +
     `<div class="card"><div class="row"><button class="btn sm" id="pm">‹</button><input type="month" id="mo" value="${month}" style="width:auto"><button class="btn sm" id="nm">›</button>
       ${r.locked ? `<span class="badge ok">Đã chốt ${esc(r.locked.at)}${r.locked.by ? ' · ' + esc(r.locked.by) : ''}</span><span class="small muted">Số liệu giữ nguyên như lúc chốt, sửa hóa đơn không làm đổi.</span>` : '<span class="small muted">Chưa chốt: số tự cập nhật theo hóa đơn. Cuối tháng kiểm tra xong thì bấm Chốt.</span>'}</div></div>
-    <div class="grid kpis"><div class="kpi"><div class="l">Tổng thực nhận</div><div class="v">${money(T.net)}</div><div class="s">${r.rows.length} người</div></div>
-      <div class="kpi"><div class="l">Lương cứng + phụ cấp</div><div class="v">${money(T.base + T.allowance)}</div></div>
-      <div class="kpi"><div class="l">Hoa hồng + thưởng</div><div class="v">${money(T.commission + T.bonus + T.kpi + T.floor_topup)}</div><div class="s">${T.floor_topup ? 'gồm bù sàn ' + money(T.floor_topup) : ''}</div></div>
+    <div class="grid kpis"><div class="kpi"><div class="l">Tổng thực nhận</div><div class="v">${money(T.net)}</div><div class="s">${r.rows.length} người · đã trừ ứng</div></div>
+      <div class="kpi"><div class="l">Đã ứng trong tháng</div><div class="v">${money(T.advance)}</div><div class="s">${advAll.length} lần ghi ở sổ ứng</div></div>
+      <div class="kpi"><div class="l">Còn trả mùng 10</div><div class="v">${money(T.due10 ?? T.net)}</div><div class="s">${T.tip5 ? 'tip ' + money(T.tip5) + ' trả riêng mùng 5' : 'thực nhận − tip mùng 5'}</div></div>
       <div class="kpi"><div class="l">Quỹ lương / doanh số DV</div><div class="v">${r.service_sales ? Math.round(((T.net - T.tips) / r.service_sales) * 100) + '%' : '—'}</div><div class="s">không tính tip · DS ${money(r.service_sales)}</div></div></div>
-    <div class="card"><h3>Theo nhân viên <span class="small muted">(bấm tên để xem phiếu lương, nhập công/KPI/ứng lương)</span></h3><div class="table-wrap"><table><thead><tr><th>Nhân viên</th><th class="num">Công</th><th class="num">Lương cứng</th><th class="num">Phụ cấp</th><th class="num">Hoa hồng</th><th class="num">Thưởng DS</th><th class="num">KPI</th><th class="num">Bù sàn</th><th class="num">Tip</th><th class="num">Ứng / trừ</th><th class="num">Thực nhận</th></tr></thead>
+    <div class="card"><h3>Theo nhân viên <span class="small muted">(bấm tên để xem phiếu lương, nhập công/KPI/ứng lương)</span></h3><div class="table-wrap"><table><thead><tr><th>Nhân viên</th><th class="num">Công</th><th class="num">Lương cứng</th><th class="num">Phụ cấp</th><th class="num">Hoa hồng</th><th class="num">Thưởng DS</th><th class="num">KPI</th><th class="num">Bù sàn</th><th class="num">Tip</th><th class="num">Ứng / trừ</th><th class="num">Thực nhận</th><th class="num">Còn trả mùng 10</th></tr></thead>
       <tbody>${r.rows.map((x) => `<tr><td><a href="#" data-ps="${x.user_id}"><b>${esc(x.name)}</b></a>${x.has_params ? '' : ' <span class="badge warn">chưa cài lương</span>'}</td><td class="num">${x.days}/${x.std_days}</td>
         <td class="num">${money(x.base)}</td><td class="num">${money(x.allowance)}</td><td class="num">${money(x.commission)}</td><td class="num">${money(x.bonus)}</td><td class="num">${money(x.kpi)}</td>
-        <td class="num">${x.floor_topup ? money(x.floor_topup) : ''}</td><td class="num">${money(x.tip_shared + x.tip_private)}</td><td class="num">${x.advance + x.minus + (x.warranty || 0) - x.plus ? money(-(x.advance + x.minus + (x.warranty || 0) - x.plus)) : ''}</td><td class="num"><b>${money(x.net)}</b></td></tr>`).join('') || '<tr><td colspan="11" class="empty">Chưa có nhân viên</td></tr>'}</tbody>
-      <tfoot><tr><td>Tổng</td><td></td><td class="num">${money(T.base)}</td><td class="num">${money(T.allowance)}</td><td class="num">${money(T.commission)}</td><td class="num">${money(T.bonus)}</td><td class="num">${money(T.kpi)}</td><td class="num">${money(T.floor_topup)}</td><td class="num">${money(T.tips)}</td><td></td><td class="num"><b>${money(T.net)}</b></td></tr></tfoot></table></div>
-      <div class="small muted" style="margin-top:8px">Hoa hồng = HH dịch vụ tự làm + HH phụ + HH bán thẻ + phần phụ thu. Thưởng DS tính trên <b>DS tính thưởng</b> (không tính thẻ tri ân, khách ưu đãi đặc biệt). Ngày công lấy theo trang Chấm công; chưa chấm thì lấy công chuẩn trừ ngày off đã duyệt; bạn sửa tay được ở phiếu.</div></div>`;
+        <td class="num">${x.floor_topup ? money(x.floor_topup) : ''}</td><td class="num">${money(x.tip_shared + x.tip_private)}</td><td class="num">${x.advance + x.minus + (x.warranty || 0) - x.plus ? money(-(x.advance + x.minus + (x.warranty || 0) - x.plus)) : ''}</td><td class="num"><b>${money(x.net)}</b></td><td class="num"><b>${money(x.due10 ?? x.net)}</b></td></tr>`).join('') || '<tr><td colspan="12" class="empty">Chưa có nhân viên</td></tr>'}</tbody>
+      <tfoot><tr><td>Tổng</td><td></td><td class="num">${money(T.base)}</td><td class="num">${money(T.allowance)}</td><td class="num">${money(T.commission)}</td><td class="num">${money(T.bonus)}</td><td class="num">${money(T.kpi)}</td><td class="num">${money(T.floor_topup)}</td><td class="num">${money(T.tips)}</td><td class="num">${T.advance ? money(-T.advance) : ''}</td><td class="num"><b>${money(T.net)}</b></td><td class="num"><b>${money(T.due10 ?? T.net)}</b></td></tr></tfoot></table></div>
+      <div class="small muted" style="margin-top:8px">Hoa hồng = HH dịch vụ tự làm + HH phụ + HH bán thẻ + phần phụ thu. Thưởng DS tính trên <b>DS tính thưởng</b> (không tính thẻ tri ân, khách ưu đãi đặc biệt). Ngày công lấy theo trang Chấm công; chưa chấm thì lấy công chuẩn trừ ngày off đã duyệt; bạn sửa tay được ở phiếu.</div></div>
+    <div class="card"><div class="row"><h3 style="margin:0">💸 Ứng lương tháng ${month.slice(5)}/${month.slice(0, 4)}</h3><span class="spacer"></span>${r.locked ? '' : '<button class="btn primary sm" id="advAdd">+ Ghi ứng lương</button>'}</div>
+      ${advAll.length ? `<div class="table-wrap" style="margin-top:8px"><table><thead><tr><th>Ngày</th><th>Nhân viên</th><th class="num">Số tiền</th><th>Đưa bằng</th><th>Ghi chú</th>${r.locked ? '' : '<th></th>'}</tr></thead><tbody>
+        ${advAll.map((a) => `<tr><td>${dmy(a.date).slice(0, 5)}</td><td>${esc(a.name)}</td><td class="num"><b>${money(a.amount)}</b></td><td>${esc(a.method_label)}</td><td class="small">${esc(a.note || '')}</td>${r.locked ? '' : `<td><a href="#" data-advdel="${a.id}" title="Xóa ghi nhầm">✕</a></td>`}</tr>`).join('')}</tbody></table></div>`
+        : '<div class="small muted" style="margin-top:6px">Tháng này chưa ai ứng.</div>'}
+      <div class="small muted" style="margin-top:6px">Mỗi lần ứng ghi 1 dòng, app tự trừ vào lương tháng này. <b>Còn trả mùng 10</b> = thực nhận − tip (tip trả riêng mùng 5). Ứng <b>tiền mặt lấy từ két</b> tự trừ vào tiền két ở Thu ngân hôm đó, không bấm − Chi tiền nữa.</div></div>`;
   const go2 = (m) => go('payroll', { month: m });
   $('#pm').onclick = () => go2(shift(-1)); $('#nm').onclick = () => go2(shift(1)); $('#mo').onchange = (e) => e.target.value && go2(e.target.value);
   if ($('#pimp2')) $('#pimp2').onclick = () => go('excel', { tpl: 'payroll', month });
@@ -3589,7 +3597,34 @@ VIEWS.payroll = async (main) => {
   if ($('#lock')) $('#lock').onclick = () => guard($('#lock'), async () => { if (!confirm(`Chốt bảng lương tháng ${month}? Sau khi chốt số liệu giữ nguyên.`)) return; await api('/payroll/lock', { method: 'POST', body: { month } }); toast('Đã chốt lương'); VIEWS.payroll(main); });
   if ($('#unlock')) $('#unlock').onclick = () => guard($('#unlock'), async () => { await api('/payroll/lock', { method: 'POST', body: { month, lock: false } }); toast('Đã mở chốt'); VIEWS.payroll(main); });
   $$('[data-ps]', main).forEach((a) => (a.onclick = (e) => { e.preventDefault(); payslip(r, Number(a.dataset.ps), () => VIEWS.payroll(main)); }));
+  $$('[data-advdel]', main).forEach((a) => (a.onclick = (e) => { e.preventDefault(); if (!confirm('Xóa lần ứng này?')) return; guard(a, async () => { await api('/advances/' + a.dataset.advdel, { method: 'DELETE' }); toast('Đã xóa'); VIEWS.payroll(main); }); }));
+  if ($('#advAdd')) $('#advAdd').onclick = () => advanceForm(r, () => VIEWS.payroll(main));
 };
+// Ghi 1 lần ứng lương: ai, ngày nào, bao nhiêu, đưa bằng gì → trừ vào lương tháng đang xem
+function advanceForm(r, after) {
+  const today = S.today, inMonth = today.slice(0, 7) === r.month;
+  openModal('💸 Ghi ứng lương · lương tháng ' + r.month.slice(5) + '/' + r.month.slice(0, 4), `<form id="advf"><div class="form-grid">
+    <label>Nhân viên<select name="user_id" required><option value="">— chọn —</option>${r.rows.map((x) => `<option value="${x.user_id}">${esc(x.name)}</option>`).join('')}</select></label>
+    <label>Ngày ứng<input name="date" type="date" value="${inMonth ? today : r.to}" required></label>
+    <label>Số tiền (đ)<input name="amount" inputmode="numeric" required placeholder="1.000.000"></label>
+    <label>Đưa bằng<select name="method"><option value="box">Tiền mặt lấy từ két</option><option value="ck">Chuyển khoản</option><option value="owner">Tiền mặt anh/chị đưa riêng</option></select></label>
+    <label class="full">Ghi chú<input name="note" placeholder="VD: ứng đóng học cho con"></label></div>
+    <div id="advInfo" class="small muted"></div><div class="err"></div>
+    <div class="modal-foot"><button type="button" class="btn" onclick="closeModal()">Hủy</button><button class="btn primary">Lưu</button></div></form>`);
+  const f = $('#advf');
+  const num = (v) => Number(String(v || '').replace(/[^\d]/g, '')) || 0;
+  const info = () => {
+    const x = r.rows.find((y) => y.user_id === Number(f.user_id.value));
+    $('#advInfo').innerHTML = x ? `${esc(x.name)} tính đến nay: còn trả mùng 10 <b>${money(x.due10 ?? x.net)}</b>${x.advance ? ` (đã ứng ${money(x.advance)})` : ''}. Hoa hồng còn tăng đến cuối tháng.` : '';
+  };
+  f.user_id.onchange = info;
+  f.amount.oninput = () => { const n = num(f.amount.value); if (n) f.amount.value = n.toLocaleString('vi-VN'); };
+  f.onsubmit = (e) => { e.preventDefault(); const b = formData(f); guard(e.submitter || $('button.primary', f), async () => {
+    const x = r.rows.find((y) => y.user_id === Number(b.user_id)); const amt = num(b.amount);
+    if (x && amt > (x.due10 ?? x.net) && !confirm(`${x.name} ứng ${money(amt)}, nhiều hơn lương còn lại tính đến nay (${money(x.due10 ?? x.net)}). Vẫn ghi?`)) return;
+    await api('/advances', { method: 'POST', body: { ...b, amount: amt, month: r.month } });
+    toast('Đã ghi ứng lương'); closeModal(); after(); }); };
+}
 function payslip(r, uid, after) {
   const x = r.rows.find((y) => y.user_id === uid); if (!x) return;
   const P = x.params, I = x.input, c = x.commission_detail;
@@ -3609,14 +3644,16 @@ function payslip(r, uid, after) {
     ${line('Tổng theo cơ chế', money(x.subtotal))}
     ${x.floor_topup ? line('Bù sàn chuyển tiếp', money(x.floor_topup), `sàn ${money(P.floor_amount)}${P.floor_until ? ' đến ' + dmy(P.floor_until) : ''}`) : ''}
     ${line('Tip chung / tip riêng', `${money(x.tip_shared)} / ${money(x.tip_private)}`, 'theo trang Chia tip')}
-    ${x.plus ? line('Cộng khác', money(x.plus)) : ''}${x.minus ? line('Trừ khác', '−' + money(x.minus)) : ''}${x.advance ? line('Đã ứng', '−' + money(x.advance)) : ''}${x.warranty ? line('🛠 Làm lại bảo hành (lỗi kỹ thuật)', '−' + money(x.warranty)) + x.warranty_list.map((w) => `<div class="small muted" style="padding-left:12px">${dmy(w.date).slice(0, 5)} · ${esc(w.customer || '')} ${esc(w.code || '')} · ${esc(w.role)} −${money(w.amount)}</div>`).join('') : ''}
+    ${x.plus ? line('Cộng khác', money(x.plus)) : ''}${x.minus ? line('Trừ khác', '−' + money(x.minus)) : ''}${(x.advance_list || []).map((a) => line(`Ứng ${dmy(a.date).slice(0, 5)} · ${esc(a.method_label)}`, '−' + money(a.amount), a.note ? esc(a.note) : '')).join('')}${(x.advance_manual ?? x.advance) ? line(x.advance_list ? 'Ứng khác (nhập tay)' : 'Đã ứng', '−' + money(x.advance_manual ?? x.advance), /ứng = tip đã trả/.test(I.note || '') ? 'tip đã trả' : '') : ''}${x.warranty ? line('🛠 Làm lại bảo hành (lỗi kỹ thuật)', '−' + money(x.warranty)) + x.warranty_list.map((w) => `<div class="small muted" style="padding-left:12px">${dmy(w.date).slice(0, 5)} · ${esc(w.customer || '')} ${esc(w.code || '')} · ${esc(w.role)} −${money(w.amount)}</div>`).join('') : ''}
     <div class="stat-line" style="font-size:1.15em"><span><b>THỰC NHẬN</b></span><b>${money(x.net)}</b></div>
+    ${x.due10 != null && x.tip5 ? line('− Tip trả riêng mùng 5', '−' + money(x.tip5), x.tip_paid ? 'đã đánh dấu trả ở Chia tip' : '') : ''}
+    ${x.due10 != null ? `<div class="stat-line" style="font-size:1.15em"><span><b>CÒN TRẢ MÙNG 10</b></span><b>${money(x.due10)}</b></div>` : ''}
     ${lk ? '<div class="small muted" style="margin-top:8px">Tháng đã chốt: mở chốt để sửa.</div>' : `
     <form id="pin" style="margin-top:12px"><h3>Nhập cuối tháng</h3><div class="form-grid">
       <label>Ngày công (để trống = tự lấy ${x.days_auto})<input name="days" type="number" step="0.5" min="0" max="31" value="${I.days ?? ''}"></label>
       <label>% KPI đạt (để trống = 100%)<input name="kpi" type="number" min="0" max="100" value="${I.kpi_pct != null ? Math.round(I.kpi_pct * 100) : ''}"></label>
       <label>Số lỗi lễ tân / lỗi trừ phụ cấp<input name="errors" type="number" min="0" value="${I.errors || ''}"></label>
-      <label>Đã ứng lương (đ)<input name="advance" inputmode="numeric" value="${I.advance || ''}"></label>
+      <label>Ứng khác, ngoài sổ ứng (đ)<input name="advance" inputmode="numeric" value="${I.advance || ''}"></label>
       <label>Cộng khác (đ)<input name="plus" inputmode="numeric" value="${I.plus || ''}"></label>
       <label>Trừ khác (đ)<input name="minus" inputmode="numeric" value="${I.minus || ''}"></label>
       <label class="full">Ghi chú<input name="note" value="${esc(I.note || '')}"></label></div>
@@ -3653,6 +3690,22 @@ function payParams(x, after) {
     toast('Đã lưu cài đặt lương'); closeModal(); after(); }); };
 }
 
+// Nhân viên xem các lần ứng lương của chính mình (chỉ xem)
+VIEWS.myadvance = async (main) => {
+  const month = S.params.month || S.today.slice(0, 7);
+  const r = await api('/advances/mine?month=' + month);
+  const shift = (n) => { const [y, m] = month.split('-').map(Number); const d = new Date(Date.UTC(y, m - 1 + n, 1)); return d.toISOString().slice(0, 7); };
+  main.innerHTML = header('Ứng lương của tôi', 'Các lần bạn ứng trước lương trong tháng. Số này được trừ vào lương, phần còn lại trả mùng 10 tháng sau.') +
+    `<div class="card"><div class="row"><button class="btn sm" id="pm">‹</button><input type="month" id="mo" value="${month}" style="width:auto"><button class="btn sm" id="nm">›</button></div></div>
+    <div class="grid kpis"><div class="kpi"><div class="l">Đã ứng tháng ${month.slice(5)}/${month.slice(0, 4)}</div><div class="v">${money(r.total)}</div><div class="s">${r.rows.length} lần</div></div></div>
+    <div class="card">${r.rows.length || r.other ? `<div class="table-wrap"><table><thead><tr><th>Ngày</th><th class="num">Số tiền</th><th>Nhận bằng</th><th>Ghi chú</th></tr></thead><tbody>
+      ${r.rows.map((a) => `<tr><td>${dmy(a.date)}</td><td class="num"><b>${money(a.amount)}</b></td><td>${esc(a.method_label)}</td><td class="small">${esc(a.note || '')}</td></tr>`).join('')}
+      ${r.other ? `<tr><td>—</td><td class="num"><b>${money(r.other)}</b></td><td>Ứng khác</td><td></td></tr>` : ''}</tbody></table></div>`
+      : '<div class="empty">Tháng này bạn chưa ứng lương.</div>'}
+      <div class="small muted" style="margin-top:6px">Thấy sai số tiền thì báo anh/chị quản lý để sửa.</div></div>`;
+  const go2 = (m) => go('myadvance', { month: m });
+  $('#pm').onclick = () => go2(shift(-1)); $('#nm').onclick = () => go2(shift(1)); $('#mo').onchange = (e) => e.target.value && go2(e.target.value);
+};
 VIEWS.tips = async (main) => {
   const month = S.params.month || S.today.slice(0, 7);
   const r = await api('/tips?month=' + month);

@@ -1100,6 +1100,7 @@ app.get('/api/dashboard', (req, res) => {
 staffMod.mount(app, { MGR, OWNER });
 require('./tips').mount(app, { MGR, OWNER });
 require('./payroll').mount(app, { OWNER }); // Bảng lương: chỉ Lãnh đạo
+require('./advances').mount(app, { OWNER }); // Sổ ứng lương trong tháng: chỉ Lãnh đạo
 require('./finance').mount(app, { OWNER });
 require('./pos').mount(app, { OWNER, MGR }); // Thu ngân + kết ca: ai cũng dùng được, chỉ Lãnh đạo xem tiền lệch // Báo cáo tài chính (lãi/lỗ): chỉ Lãnh đạo
 require('./chat').mount(app, { MGR, OWNER });

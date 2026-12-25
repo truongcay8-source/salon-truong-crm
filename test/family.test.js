@@ -385,6 +385,52 @@ test('bảng lương: chỉ Lãnh đạo xem; lương cứng theo công, HH từ
   assert.equal((await o.post('/payroll/lock', { month: '2026-09', lock: false })).status, 200);
 });
 
+test('ứng lương: ghi từng lần, trừ vào lương, còn trả mùng 10 = thực nhận − tip, ứng TM từ két trừ két', async () => {
+  const o = client();
+  assert.equal((await o.post('/login', { username: 'vinh', password: 'moi-vinh' })).status, 200);
+  const thu = db.prepare("SELECT id FROM users WHERE username='thu'").get().id;
+  const before = (await o.get('/payroll?month=2026-09')).data.rows.find((y) => y.user_id === thu);
+  assert.equal(before.advance, 1000000, 'số nhập tay cũ vẫn giữ');
+  const cash0 = (await o.get('/pos?date=2026-09-12')).data;
+  let r = await o.post('/advances', { user_id: thu, date: '2026-09-12', amount: 500000, method: 'box', note: 'ứng giữa tháng' });
+  assert.equal(r.status, 200);
+  const boxId = r.data.id;
+  assert.equal((await o.post('/advances', { user_id: thu, date: '2026-09-20', amount: '300.000', method: 'ck' })).status, 200);
+  assert.equal((await o.post('/advances', { user_id: thu, date: '2026-09-20', amount: 0 })).status, 400);
+  r = await o.get('/payroll?month=2026-09');
+  const x = r.data.rows.find((y) => y.user_id === thu);
+  assert.equal(x.advance, 1800000);
+  assert.equal(x.advance_logged, 800000);
+  assert.equal(x.advance_list.length, 2);
+  assert.equal(x.net, before.net - 800000);
+  assert.equal(x.due10, x.net - x.tip5);
+  assert.equal(r.data.totals.due10, r.data.rows.reduce((a, y) => a + y.due10, 0));
+  // Két: chỉ lần ứng TM từ két bị trừ
+  if (cash0 && cash0.cash) {
+    const cash1 = (await o.get('/pos?date=2026-09-12')).data.cash;
+    assert.equal(cash1.total, cash0.cash.total - 500000);
+    assert.equal(cash1.advances, 500000);
+  }
+  // Nhân viên không ghi/xem được
+  const s = client();
+  assert.equal((await s.post('/login', { username: 'thu', password: 'moi-thu' })).status, 200);
+  assert.equal((await s.get('/advances?month=2026-09')).status, 403);
+  const mine = (await s.get('/advances/mine?month=2026-09')).data;
+  assert.equal(mine.rows.length, 2, 'nhân viên thấy các lần ứng của mình');
+  assert.equal(mine.total, 1800000, 'gồm cả ứng khác nhập tay');
+  const d = client();
+  assert.equal((await d.post('/login', { username: 'truong', password: 'moi-truong' })).status, 200);
+  assert.equal((await d.get('/advances/mine?month=2026-09')).data.rows.length, 0, 'không thấy ứng của người khác');
+  assert.equal((await s.post('/advances', { user_id: thu, amount: 100000 })).status, 403);
+  // Chốt tháng → không thêm/xóa được
+  assert.equal((await o.post('/payroll/lock', { month: '2026-09' })).status, 200);
+  assert.equal((await o.post('/advances', { user_id: thu, date: '2026-09-25', amount: 100000, month: '2026-09' })).status, 400);
+  assert.equal((await o.del('/advances/' + boxId)).status, 400);
+  assert.equal((await o.post('/payroll/lock', { month: '2026-09', lock: false })).status, 200);
+  assert.equal((await o.del('/advances/' + boxId)).status, 200);
+  assert.equal((await o.get('/payroll?month=2026-09')).data.rows.find((y) => y.user_id === thu).advance_logged, 300000);
+});
+
 test('kho: tự điền dung tích hàng thiếu + giá thị trường cho hàng nhập 0đ', () => {
   const St = require('../server/stock');
   const ins = db.prepare("INSERT INTO materials(code,name,kind,unit) VALUES (?,?,'service','Tuýp')");
