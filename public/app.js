@@ -126,7 +126,7 @@ async function custQuick(id) {
   const lastL = c.last.map((v) => `<div class="stat-line"><span>${dmy(v.date)} · ${esc(v.services || '')} <span class="muted">· ${esc(v.staff_name || '')}</span></span><span class="nowrap">${v.total != null ? money(v.total) + ' ' : ''}<button class="btn sm" data-qrc="${v.id}">${esc(v.code)}</button></span></div>`).join('');
   openModal(c.name + (c.code ? ' · ' + c.code : ''), `
     <div class="row" style="flex-wrap:wrap;gap:6px;margin-bottom:8px">${c.phone ? `<a class="btn sm" href="tel:${esc(c.phone)}">📞 ${esc(c.phone)}</a>` : ''}<span class="badge">${c.visit_count} lần đến</span>${c.staff_name ? `<span class="badge">Thợ phụ trách: ${esc(c.staff_name)}</span>` : ''}
-      ${c.debt ? `<span class="badge bad">Còn nợ ${money(c.debt)}</span>` : ''}</div>
+      ${c.debt ? `<span class="badge bad">Còn nợ ${money(c.debt)}</span>` : ''}${c.pending ? `<span class="badge warn">Chờ thanh toán hôm nay ${money(c.pending)}</span>` : ''}</div>
     ${ta ? `<div class="card debt-note" style="margin:0 0 8px">📅 Hôm nay ${esc(ta.time || '')} · ${esc(ta.service || '')} · ${esc(ta.staff_name || '')} </div>` : ''}
     ${c.next_appt ? `<div class="small">📅 Lịch sắp tới: <b>${dmy(c.next_appt.date)} ${esc(c.next_appt.time || '')}</b> · ${esc(c.next_appt.service || '')} · ${esc(c.next_appt.staff_name || '')}</div>` : ''}
     ${c.cards.length ? `<div class="small" style="margin-top:6px">${c.cards.map((k) => `${k.gift ? '🎁' : '💳'} <b>${esc(k.name || k.code)}</b> còn <b>${money(k.balance)}</b>`).join(' · ')}</div>` : ''}
@@ -1682,7 +1682,7 @@ VIEWS.customer = async (main) => {
       <div class="stat-line"><span class="muted">Thợ phụ trách</span><b>${c.staff_name ? esc(c.staff_name) : '<span class="badge warn">chưa giao</span>'}</b></div>
       <div class="stat-line"><span class="muted">Số lượt</span><b>${c.stats.visits}</b></div>
       ${c.stats.spend != null ? `<div class="stat-line"><span class="muted">Tổng chi tiêu</span><b>${money(c.stats.spend)}</b></div>` : ''}
-      ${c.debt ? `<div class="stat-line"><span style="color:var(--bad)">📝 Đang nợ</span><b style="color:var(--bad)">${money(c.debt)}</b></div>` : ''}
+      ${c.debt ? `<div class="stat-line"><span style="color:var(--bad)">Đang nợ</span><b style="color:var(--bad)">${money(c.debt)}</b></div>` : ''}${c.pending ? `<div class="stat-line"><span class="warn-t">Chờ thanh toán hôm nay</span><b class="warn-t">${money(c.pending)}</b></div>` : ''}
       <div class="stat-line"><span class="muted">Lần gần nhất</span><b>${dmy(c.stats.last_visit) || '—'}</b></div>
       <div class="stat-line"><span class="muted">Sinh nhật</span><b>${c.birthday ? (c.birthday.length === 10 ? dmy(c.birthday) : c.birthday.split('-').reverse().join('/')) : '<span class="badge warn">chưa có</span>'}</b></div>
       ${c.gender ? `<div class="stat-line"><span class="muted">Giới tính</span><b>${esc(c.gender)}</b></div>` : ''}
@@ -1941,6 +1941,15 @@ async function visitForm(v = {}, after) {
     if (isEdit || !apptId || items.some((i) => i.service_id || i.material_id)) return;
     const g = await api(`/appointments/${apptId}/guess-items`).catch(() => null);
     if (!g || items.some((i) => i.service_id || i.material_id)) return;
+    if (g.pay_for && g.debts && g.debts.length) {
+      // Ô sổ ghi "tt…" = khách trả tiền cho hóa đơn đã có → thu nợ / thanh toán hóa đơn đó, KHÔNG lập hóa đơn mới (tránh thu 2 lần)
+      $('#guessNote').innerHTML = `<div class="debt-note" style="margin:0 0 6px;padding:8px;border-radius:8px">Ô sổ ghi <b>${esc(g.note)}</b>: khách <b>trả tiền cho hóa đơn đã có</b>. Thu ở hóa đơn đó, <b>không lập hóa đơn mới</b> (tránh thu 2 lần):
+        ${g.debts.map((d) => `<div class="stat-line"><span>${esc(d.name)} · ${esc(d.code)} · ${dmy(d.date).slice(0, 5)}${d.pending ? ' <span class="badge warn">chờ thanh toán</span>' : ''}</span><span class="nowrap"><b>${money(d.left)}</b> <button type="button" class="btn sm primary" data-gpd="${d.id}">${d.pending ? 'Mở hóa đơn' : 'Thu nợ'}</button></span></div>`).join('')}</div>`;
+      $$('[data-gpd]', f).forEach((b) => (b.onclick = () => guard(b, async () => { const d = g.debts.find((x) => x.id === Number(b.dataset.gpd));
+        if (d.pending) { const vv = await api('/visits/' + d.id); closeModal(); visitForm(vv, after); return; }
+        closeModal(); debtPay({ id: d.id, code: d.code, date: d.date, name: d.name, left: d.left, paid: d.paid }, () => { refreshReminderBadge(); (after || route)(); }); })));
+      return;
+    }
     if (g.items.length) {
       const st = f.main_staff_id.value;
       items = g.items.map((i) => ({ service_id: i.service_id, price: i.price, staff_id: st || '' }));
