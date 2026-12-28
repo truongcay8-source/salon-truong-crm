@@ -11,13 +11,32 @@
   // materials: [{id, name, size, size_unit, formula_keys, formula_default, active, kind}]
   function parseFormula(text, materials) {
     const f = fold(text).replace(/[’'′]/g, "'");
-    const f2 = f.replace(/(\d),(\d)/g, '$1.$2').replace(/\b(?:oxic|ooiv?|oxiv|oxy?c)\s*(?=\d)/g, 'oxi ').replace(/(\d)\s*(ml|g|gr)(?=\d)/g, '$1$2 ');
+    let f2 = f.replace(/(\d),(\d)/g, '$1.$2').replace(/\b(?:oxic|ooiv?|oxiv|oxy?c)\s*(?=\d)/g, 'oxi ').replace(/(\d)\s*(ml|g|gr)(?=\d)/g, '$1$2 ');
     const mats = (materials || []).filter((m) => m.kind !== 'retail' && m.active !== 0);
     const keyed = [];
     for (const m of mats) for (const k of String(m.formula_keys || '').split(',')) { const s = squash(k); if (s.length >= 2) keyed.push({ k: s, m }); }
     // Mã hàng kho (VT0123) cũng đọc được: trang Ghi công thức chọn tuýp chưa có mã viết tắt thì chèn mã hàng
     for (const m of mats) { const s = squash(m.code); if (s.length >= 4) keyed.push({ k: s, m }); }
     keyed.sort((a, b) => b.k.length - a.k.length);
+    // Vinh 28/12: thợ hay gõ số màu (có dấu chấm) DÍNH LIỀN lượng: "6.4640ml" = 6.46 + 40ml. Số màu chỉ có 1–2 chữ số sau dấu chấm,
+    // nên phần thập phân ≥3 chữ số là bị dính. Tách thử: lượng 1–200, không bắt đầu bằng 0. Còn nhiều cách đọc thì ưu tiên cách
+    // có số màu khớp kho; vẫn nhiều cách → KHÔNG đoán (không trừ kho), báo để người ghi sửa lại.
+    const glued = [], ambiguous = [];
+    const hasKey = (code) => keyed.some((x) => x.k === code || (x.k.endsWith(code) && !/[\d.]/.test(x.k.slice(-code.length - 1, -code.length))));
+    f2 = f2.replace(/(^|[^\d.])(\d{1,2})\.(\d{3,5})\s*(ml|gr|gam|g)?(?![\d.]|[a-z])/g, (all, pre, a, d, unit) => {
+      const opts = [];
+      for (const k of [1, 2]) {
+        const amtS = d.slice(k);
+        if (!amtS || amtS[0] === '0' || Number(amtS) > 200) continue;
+        opts.push({ code: a + '.' + d.slice(0, k), amt: Number(amtS) });
+      }
+      const raw = a + '.' + d + (unit || '');
+      const inKho = opts.filter((o) => hasKey(o.code));
+      const pick = opts.length === 1 ? opts[0] : inKho.length === 1 ? inKho[0] : null;
+      if (!pick) { if (opts.length) ambiguous.push({ raw, options: opts }); return pre + ' '; }
+      glued.push({ raw, code: pick.code, amt: pick.amt });
+      return `${pre}${pick.code} ${pick.amt}${unit || 'ml'} `;
+    });
     const def = mats.find((m) => m.formula_default);
     const oxiMat = (vol) => mats.find((m) => { const x = fold(m.name).match(/(\d+)\s*vol/); return x && Number(x[1]) === vol && /activator|oxi|oxy|tro nhuom|developer/.test(fold(m.name)); });
     const ratioM = f.replace(/(\d),(\d)/g, '$1.$2').match(/\b1\s*[:/]\s*(\d+(?:\.\d+)?)/);
@@ -87,7 +106,13 @@
       const mat = o.vol ? oxiMat(o.vol) : null;
       if (mat) add(mat, o.amt, o.label + (o.guessed ? ` (= lượng màu × ${o.ratio || ratio})` : ''), o.guessed); else { unknown.push(o.label + (o.vol ? ` (chưa có oxi ${o.vol}vol trong kho)` : '')); unknownKeys.push({ label: o.label, amt: o.amt, oxi: o.vol || true }); }
     }
-    return { lines, unknown, unknownKeys, warn, ratio };
+    // Số màu dính lượng đã tách → đánh dấu "đoán" để người xem kiểm lại
+    for (const g of glued) for (const l of lines) if (l.labels.some((x) => squash(x) === squash(g.code))) l.guessed = true;
+    for (const a of ambiguous) {
+      const msg = `${a.raw} (đọc là ${a.options.map((o) => `${o.code} ${o.amt}ml`).join(' hay ')}? ghi cách ra)`;
+      unknown.push(msg); unknownKeys.push({ label: a.raw, amt: 0, ambiguous: a.options });
+    }
+    return { lines, unknown, unknownKeys, warn, ratio, glued, ambiguous };
   }
   if (typeof module !== 'undefined' && module.exports) module.exports = { parseFormula, fold };
   else root.parseFormula = parseFormula;
