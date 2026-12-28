@@ -490,7 +490,8 @@ function route() {
 function cardify(root) {
   $$('.table-wrap.cardify table', root).forEach((t) => {
     const heads = $$('thead th', t).map((th) => th.textContent.trim());
-    $$('tbody tr, tfoot tr', t).forEach((tr) => [...tr.children].forEach((td, i) => { if (!td.hasAttribute('data-label')) td.setAttribute('data-label', td.colSpan > 1 ? '' : heads[i] || ''); }));
+    // Tính cả ô gộp nhiều cột (colspan), nếu không nhãn các ô sau bị lệch (vd dòng tổng: Tip hiện thành "Trừ thẻ")
+    $$('tbody tr, tfoot tr', t).forEach((tr) => { let col = 0; [...tr.children].forEach((td) => { if (!td.hasAttribute('data-label')) td.setAttribute('data-label', td.colSpan > 1 ? '' : heads[col] || ''); col += td.colSpan || 1; }); });
   });
 }
 new MutationObserver(() => { clearTimeout(cardify.t); cardify.t = setTimeout(() => { const m = $('#main'); if (m) cardify(m); }, 30); })
@@ -2402,7 +2403,7 @@ VIEWS.visits = async (main) => {
       <td>${v.items.map((i) => esc(i.name)).join(' + ')}</td><td>${esc(v.main_staff_name)}${v.assistant_name ? ' <span class="muted small">+' + esc(v.assistant_name) + '</span>' : ''}</td>
       <td class="num">${money(v.total)}</td><td class="num">${v.card_paid ? money(v.card_paid) : ''}</td><td class="num">${money(v.cash_paid)}</td><td class="small">${esc(v.payment_method || '')}</td><td class="num">${v.tip ? money(v.tip) : ''}${v.tip_private ? `<div class="small muted">riêng ${money(v.tip_private)}</div>` : ''}</td>
       <td class="nowrap">${v.masked ? '' : `<button class="btn sm" data-rc-id="${v.id}">Hóa đơn</button>`}${v.can_edit ? `<button class="btn sm" data-ev="${v.id}">${isOwner() ? 'Sửa' : 'Ghi chú'}</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="10" class="empty">Chưa có lượt nào</td></tr>'}</tbody>
-    ${rows.length ? `<tfoot><tr><td colspan="4">${rows.length} lượt${rows.some((r) => r.masked) ? ' <span class="muted small">(chỉ cộng lượt của bạn)</span>' : ''}</td><td class="num">${money(sum.total)}</td><td class="num">${money(sum.card)}</td><td class="num">${money(sum.cash)}</td><td></td><td class="num">${money(sum.tip)}</td><td></td></tr></tfoot>` : ''}
+    ${rows.length ? `<tfoot><tr><td colspan="4">${rows.length} lượt${rows.some((r) => r.masked) ? ' <span class="muted small">(chỉ cộng lượt của bạn)</span>' : ''}</td><td class="num">${money(sum.total)}</td><td class="num">${sum.card ? money(sum.card) : ''}</td><td class="num">${money(sum.cash)}</td><td></td><td class="num">${money(sum.tip)}</td><td></td></tr></tfoot>` : ''}
     </table></div></div>`;
   const set = (p) => go('visits', { from, to, ...(staffId ? { staff: staffId } : {}), ...p });
   $('#f').onchange = (e) => set({ from: e.target.value, to: e.target.value > to ? e.target.value : to });
