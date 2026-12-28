@@ -532,12 +532,40 @@ function staffResolver(summary) {
 }
 
 // ---------- Khách hàng ----------
+// Hồ sơ đã xóa cùng tên đúng y hệt, ghi chú "Đã gộp vào <mã>" → khách đang dùng mà hồ sơ đó đã gộp vào (chỉ khi mọi bản gộp cùng 1 nơi)
+function mergedIndex() {
+  const idx = new Map(); // tên (chuẩn hóa) → tập mã đích
+  for (const c of db.prepare("SELECT name, notes FROM customers WHERE deleted=1 AND notes LIKE '%Đã gộp vào %'").all()) {
+    const all = [...String(c.notes).matchAll(/Đã gộp vào (KH\d+)/g)];
+    if (!all.length) continue;
+    const k = norm(c.name);
+    if (!idx.has(k)) idx.set(k, new Set());
+    idx.get(k).add(all[all.length - 1][1]);
+  }
+  return idx;
+}
+function mergedTarget(idx, n, phone) {
+  const tg = idx.get(n);
+  if (!tg || tg.size !== 1) return null;
+  // mã đích có thể lại bị gộp tiếp → lần theo tới hồ sơ còn dùng
+  let code = [...tg][0];
+  for (let i = 0; i < 5; i++) {
+    const t = db.prepare('SELECT id, phone, deleted, notes FROM customers WHERE code=?').get(code);
+    if (!t) return null;
+    if (!t.deleted) return !phone || !t.phone || t.phone === phone ? t.id : null;
+    const m = [...String(t.notes || '').matchAll(/Đã gộp vào (KH\d+)/g)];
+    if (!m.length) return null;
+    code = m[m.length - 1][1];
+  }
+  return null;
+}
 function customerResolver(summary, user) {
   const byRef = db.prepare('SELECT customer_id FROM customer_refs WHERE source=? AND code=?');
   const byCode = db.prepare('SELECT id FROM customers WHERE code=? AND deleted=0');
   const byPhone = db.prepare('SELECT id FROM customers WHERE phone=? AND deleted=0');
   const all = () => db.prepare('SELECT id, name, phone FROM customers WHERE deleted=0').all();
   const addRef = db.prepare('INSERT OR IGNORE INTO customer_refs(source,code,customer_id) VALUES (?,?,?)');
+  let mgIdx = null;
 
   function find(source, code, phone, name) {
     if (code) {
@@ -568,6 +596,10 @@ function customerResolver(summary, user) {
         // chỉ nhận khi tên trùng phần đầu (tránh "Khánh Linh" ↔ "Alex (con Khánh Linh)")
         if (head.length === 1) return { id: head[0].id, how: 'name' };
       }
+      // Tên này đã từng tạo hồ sơ rồi được gộp vào khách khác ("Đã gộp vào KH0112 …") → nhận luôn khách đó,
+      // không tạo lại hồ sơ mới mỗi lần đồng bộ sổ (lỗi 12/2026: cứ 30 phút tạo trùng "Beo", "Nhi"… rồi lại gộp)
+      const mg = mergedTarget(mgIdx || (mgIdx = mergedIndex()), n, phone);
+      if (mg) return { id: mg, how: 'merged' };
     }
     return null;
   }
@@ -1249,4 +1281,4 @@ function dedupeCloneStaff() {
   if (n) closeUsedGifts();
   return n;
 }
-module.exports = { VERSION, cellColor, mergeCustomer, dedupeSameDayChem, nameKey, staffClones, dedupeCloneStaff, unmergeCloneDupes, dedupeVisits, closeUsedGifts, mergeSamePhone, mergeSameVisits, mergeOrphanCustomers, dedupeAppointments, apptKey, importWorkbook, asDate, asTime };
+module.exports = { mergedIndex, mergedTarget, VERSION, cellColor, mergeCustomer, dedupeSameDayChem, nameKey, staffClones, dedupeCloneStaff, unmergeCloneDupes, dedupeVisits, closeUsedGifts, mergeSamePhone, mergeSameVisits, mergeOrphanCustomers, dedupeAppointments, apptKey, importWorkbook, asDate, asTime };
