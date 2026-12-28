@@ -504,3 +504,23 @@ table.iss td{vertical-align:top}
 .rm-bk{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 14px}
 .rm-act a.btn{text-decoration:none}
 @media (max-width:640px){.rm-tabs{flex-wrap:nowrap;overflow-x:auto;width:100%;padding-bottom:2px}.rm-tabs .chip{flex:none}}
+
+/* Giao diện tối (máy để Dark mode): các ô/hộp có nền sáng cố định phải đổi nền tối, nếu không chữ sáng sẽ chìm vào nền sáng */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .g-tab .g-n { background: var(--surface); }
+  :root:not([data-theme="light"]) .g-tab th.g-we { background: rgba(255,255,255,.05); }
+  :root:not([data-theme="light"]) .g-work, :root:not([data-theme="light"]) .g-key.g-work { background: #1f3a27; }
+  :root:not([data-theme="light"]) .g-l, :root:not([data-theme="light"]) .g-key.g-l { background: #4a3216; }
+  :root:not([data-theme="light"]) .g-off, :root:not([data-theme="light"]) .g-key.g-off { background: #3a3a3a; color: #d8d8d8; }
+  :root:not([data-theme="light"]) .g-part, :root:not([data-theme="light"]) .g-key.g-part { background: #3d3317; }
+  :root:not([data-theme="light"]) .g-absent, :root:not([data-theme="light"]) .g-key.g-absent { background: #4a2220; color: #ff9b91; }
+  :root:not([data-theme="light"]) .g-late { color: #f0b860; }
+  :root:not([data-theme="light"]) .g-dh:hover { background: var(--brand-soft); }
+  :root:not([data-theme="light"]) .g-c.g-fu { background-image: repeating-linear-gradient(45deg,transparent 0 6px,rgba(255,255,255,.05) 6px 12px); }
+  :root:not([data-theme="light"]) .prd-list { background: var(--surface); box-shadow: 0 8px 24px rgba(0,0,0,.5); }
+  :root:not([data-theme="light"]) .who-did { background: var(--surface-2); }
+  :root:not([data-theme="light"]) .tpl-table tr.tpl-bad td { background: var(--bad-soft); }
+  :root:not([data-theme="light"]) .tpl-table tr.tpl-ok td:last-child { color: var(--ok); }
+  :root:not([data-theme="light"]) .tpl-step > b { background: var(--brand); color: var(--bg); }
+  :root:not([data-theme="light"]) .off-box { border-color: var(--line); }
+}
