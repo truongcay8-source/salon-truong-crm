@@ -249,7 +249,7 @@ function syncFormulaUse(force) {
   const { parseFormula } = require('../public/formula.js');
   const set = getSettings().formula_stock_from;
   const from = [isDate(set) ? set : '2026-11-01', L.addDays(today(), -40)].sort()[1];
-  const mats = db.prepare('SELECT id, code, name, kind, size, size_unit, formula_keys, formula_default, active FROM materials').all();
+  const mats = db.prepare('SELECT id, code, name, kind, size, size_unit, formula_keys, formula_default, active, (SELECT MIN(date) FROM stock_moves WHERE material_id=materials.id AND qty>0) first_in FROM materials').all();
   const byId = new Map(mats.map((m) => [m.id, m]));
   const counted = new Map(db.prepare("SELECT material_id, MAX(date) d FROM stock_moves WHERE kind='adjust' AND note LIKE 'Kiểm kho%' GROUP BY material_id").all().map((r) => [r.material_id, r.d]));
   const visits = db.prepare(`SELECT v.id, v.date, v.formula, v.main_staff_id, c.formula cformula, c.formula_at,
@@ -269,7 +269,7 @@ function syncFormulaUse(force) {
       const late = v.formula_at && v.formula_at >= v.date && v.formula_at <= L.addDays(v.date, 10);
       const text = v.formula || (late ? v.cformula : null);
       const want = new Map();
-      if (text) for (const l of parseFormula(text, mats).lines) {
+      if (text) for (const l of parseFormula(text, mats, { date: v.date }).lines) {
         const m = byId.get(l.material_id);
         if (!m || !m.size || !(l.amt > 0) || (counted.get(m.id) || '') >= v.date) continue;
         want.set(m.id, r2((want.get(m.id) || 0) + l.amt / m.size));

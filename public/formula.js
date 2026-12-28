@@ -9,7 +9,8 @@
   const volOf = (n, unit) => (unit === '%' ? PCT_TO_VOL[n] || null : [5, 10, 20, 30, 40].includes(n) ? n : PCT_TO_VOL[n] || null);
 
   // materials: [{id, name, size, size_unit, formula_keys, formula_default, active, kind}]
-  function parseFormula(text, materials) {
+  // opts.date (YYYY-MM-DD): ngày làm. Tuýp Conscious theo số màu chỉ được chọn khi kho đã có hàng (first_in) trước/đúng ngày đó.
+  function parseFormula(text, materials, opts) {
     const f = fold(text).replace(/[’'′]/g, "'");
     let f2 = f.replace(/(\d),(\d)/g, '$1.$2').replace(/\b(?:oxic|ooiv?|oxiv|oxy?c)\s*(?=\d)/g, 'oxi ').replace(/(\d)\s*(ml|g|gr)(?=\d)/g, '$1$2 ');
     const mats = (materials || []).filter((m) => m.kind !== 'retail' && m.active !== 0);
@@ -21,7 +22,9 @@
     // Vinh 28/12: tuýp có số màu ngay trong tên (vd "Thuốc nhuộm tóc Conscious 8NB – 80gr") → thợ ghi "8nb", "ta", "10p" là trừ đúng tuýp đó
     // (ưu tiên hơn Ordeve mặc định). Mã ngắn nên chỉ khớp NGUYÊN TỪ, không khớp chữ nằm trong chữ khác.
     const shade = new Map();
-    for (const m of mats) { const x = fold(m.name).match(/\bconscious\s+(\d{0,2}[a-z]{1,3})\b/); if (x && !shade.has(x[1])) shade.set(x[1], m); }
+    const onDate = opts && opts.date;
+    // Vinh 28/12: 10P, 5NB mới nhập 25/12 mà công thức 30/11, 23/12 đã ghi "10p", "5nb" → lúc đó là hãng khác, không trừ Conscious
+    for (const m of mats) { const x = fold(m.name).match(/\bconscious\s+(\d{0,2}[a-z]{1,3})\b/); if (!x || shade.has(x[1])) continue; if (onDate && !(m.first_in && m.first_in <= onDate)) continue; shade.set(x[1], m); }
     // Vinh 28/12: thợ hay gõ số màu (có dấu chấm) DÍNH LIỀN lượng: "6.4640ml" = 6.46 + 40ml. Số màu chỉ có 1–2 chữ số sau dấu chấm,
     // nên phần thập phân ≥3 chữ số là bị dính. Tách thử: lượng 1–200, không bắt đầu bằng 0. Còn nhiều cách đọc thì ưu tiên cách
     // có số màu khớp kho; vẫn nhiều cách → KHÔNG đoán (không trừ kho), báo để người ghi sửa lại.
