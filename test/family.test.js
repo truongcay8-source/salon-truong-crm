@@ -665,6 +665,12 @@ test('giá cốt: chữ công thức chưa khớp hàng kho → đầu tính thi
   let row = H.rows.find((x) => x.id === v.id);
   assert.equal(row.source, 'Công thức (thiếu)');
   assert.equal(row.cost, 225000); // tính thiếu (50k) < 30% giá dịch vụ → lấy 30% để không lãi ảo (Vinh 28/12)
+  // kho tự trừ theo công thức KHÔNG được thay giá cốt đầu thiếu trong lãi lỗ (lỗ hổng lãi ảo)
+  db.prepare("INSERT INTO stock_moves(material_id,date,kind,qty,unit_cost,visit_id,note) VALUES (?,?,'use',-0.5,100000,?,'Tự trừ theo công thức')").run(mid, d, v.id);
+  const R = F.report(d.slice(0, 7));
+  assert.equal(R.cogs.est['Hóa chất (công thức thiếu – tối thiểu % ước)'], Math.max(50000, Math.round(900000 * R.rates['Hóa chất'])), JSON.stringify(R.cogs));
+  assert.equal(R.cogs.use, 0);
+  db.prepare("DELETE FROM stock_moves WHERE visit_id=? AND note='Tự trừ theo công thức'").run(v.id);
   const it = H.issues.find((x) => x.kind === 'unknown' && /xxlamau/.test(x.label));
   assert.ok(it && it.heads >= 1, JSON.stringify(H.issues));
   assert.equal((await o.post('/finance/formula-key', { material_id: m2, key: 'xxlamau' })).status, 200);

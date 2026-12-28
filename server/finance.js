@@ -150,25 +150,33 @@ function report(month) {
   const revenue = serviceRev + productRev - S.paid_by_gift;
 
   // 2) Giá vốn: xuất kho thực tế theo hóa đơn + ước tính cho lượt chưa ghi xuất kho
+  // Hóa chất tự trừ kho theo công thức (AUTO) KHÔNG lấy ở đây: giá cốt hóa chất lấy từ headCost từng đầu
+  // (công thức đủ = số thật, công thức thiếu = max(phần tính được, 30%), không công thức = 30%) – tránh lãi ảo
+  const AUTO = 'Tự trừ theo công thức';
   const moves = db.prepare(`SELECT s.kind, SUM(-s.qty*s.unit_cost) cost FROM stock_moves s JOIN visits v ON v.id=s.visit_id
-    WHERE v.status='done' AND v.date BETWEEN ? AND ? AND s.kind IN ('use','sale') GROUP BY 1`).all(from, to);
+    WHERE v.status='done' AND v.date BETWEEN ? AND ? AND s.kind IN ('use','sale') AND (s.kind='sale' OR s.note IS NULL OR s.note<>?) GROUP BY 1`).all(from, to, AUTO);
   const useCost = Math.round((moves.find((x) => x.kind === 'use') || {}).cost || 0);
   const saleCost = Math.round((moves.find((x) => x.kind === 'sale') || {}).cost || 0);
   const hc = headCost(from, to, Number(rates['Hóa chất']) || 0);
-  const fromFormula = new Map(hc.rows.filter((x) => x.source === 'Công thức' || x.source === 'Công thức (thiếu)').map((x) => [x.id, x.cost]));
+  const chemRow = new Map(hc.rows.map((x) => [x.id, x]));
   const est = {}; let estVisits = 0;
   const vis = db.prepare(`SELECT v.id,
-      EXISTS(SELECT 1 FROM stock_moves WHERE visit_id=v.id AND kind='use') has_use,
+      EXISTS(SELECT 1 FROM stock_moves WHERE visit_id=v.id AND kind='use' AND (note IS NULL OR note<>?)) has_use,
       EXISTS(SELECT 1 FROM stock_moves WHERE visit_id=v.id AND kind='sale') has_sale
-    FROM visits v WHERE v.status='done' AND v.date BETWEEN ? AND ?`).all(from, to);
+    FROM visits v WHERE v.status='done' AND v.date BETWEEN ? AND ?`).all(AUTO, from, to);
   const items = db.prepare("SELECT COALESCE(grp,'Khác') grp, SUM(price) p FROM visit_items WHERE visit_id=? GROUP BY 1");
+  const CHEM_LABEL = { 'Công thức': 'Hóa chất (theo công thức)', 'Công thức (thiếu)': 'Hóa chất (công thức thiếu – tối thiểu % ước)', 'Ước tính': 'Hóa chất' };
   for (const v of vis) {
     let used = false;
     for (const it of items.all(v.id)) {
       const isProd = it.grp === 'Bán sản phẩm';
+      if (it.grp === 'Hóa chất' && chemRow.has(v.id)) {
+        const h = chemRow.get(v.id);
+        if (h.source === 'Xuất kho') continue; // đã nằm trong useCost
+        const k = CHEM_LABEL[h.source] || 'Hóa chất';
+        est[k] = (est[k] || 0) + (h.cost || 0); used = true; continue;
+      }
       if ((isProd && v.has_sale) || (!isProd && v.has_use)) continue;
-      // Hóa chất có công thức thợ ghi → dùng giá cốt theo công thức thay cho % ước tính
-      if (it.grp === 'Hóa chất' && fromFormula.has(v.id)) { est['Hóa chất (theo công thức)'] = (est['Hóa chất (theo công thức)'] || 0) + fromFormula.get(v.id); used = true; continue; }
       const r = Number(rates[it.grp]) || 0;
       if (!r || !it.p) continue;
       est[it.grp] = (est[it.grp] || 0) + Math.round(it.p * r); used = true;
