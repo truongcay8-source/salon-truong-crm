@@ -1228,7 +1228,9 @@ app.use((err, req, res, next) => {
 
 if (require.main === module) {
   const port = Number(process.env.PORT || 3000);
-  app.listen(port, () => console.log(`CRM Salon Nếp chạy tại http://localhost:${port}`));
+  // HOST=127.0.0.1 trên VPS: chỉ Caddy (cùng máy) gọi được app, cổng 3000 không lộ ra Internet kể cả khi tường lửa tắt
+  const host = process.env.HOST || undefined;
+  app.listen(port, host, () => console.log(`CRM Salon Nếp chạy tại http://${host || 'localhost'}:${port}`));
   startBackups();
   gsync.startAutoSync();
   // Lịch đã bấm "Đã thu" nhưng lần đồng bộ sổ (ô vẫn hồng) đổi lại thành chưa thanh toán → lấy theo hình thức TT đã ghi ở hóa đơn

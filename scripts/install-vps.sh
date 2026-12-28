@@ -18,8 +18,11 @@ echo "==> Cập nhật hệ thống và cài Node.js 22, Caddy, git"
 apt-get update -y
 apt-get install -y curl git ca-certificates gnupg debian-keyring debian-archive-keyring apt-transport-https ufw
 if ! command -v node >/dev/null || [ "$(node -p 'process.versions.node.split(".")[0]')" -lt 20 ]; then
-  curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
-  apt-get install -y nodejs
+  # NodeSource trước; nếu bản Ubuntu mới chưa được hỗ trợ thì dùng Node có sẵn của Ubuntu (24.04/26.04 đã là Node ≥ 20)
+  if ! { curl -fsSL https://deb.nodesource.com/setup_22.x | bash - && apt-get install -y nodejs; }; then
+    rm -f /etc/apt/sources.list.d/nodesource.list /etc/apt/sources.list.d/nodesource.sources; apt-get update -y
+    apt-get install -y nodejs npm
+  fi
 fi
 if ! command -v caddy >/dev/null; then
   curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
@@ -48,9 +51,14 @@ After=network.target
 [Service]
 User=salon
 WorkingDirectory=$APP_DIR
-Environment=NODE_ENV=production PORT=$PORT DATA_DIR=$DATA_DIR COOKIE_SECURE=1 TZ=Asia/Ho_Chi_Minh
+Environment=NODE_ENV=production HOST=127.0.0.1 PORT=$PORT DATA_DIR=$DATA_DIR COOKIE_SECURE=1 TZ=Asia/Ho_Chi_Minh
 ExecStart=/usr/bin/node server/index.js
 Restart=always
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=$DATA_DIR
 RestartSec=3
 [Install]
 WantedBy=multi-user.target
