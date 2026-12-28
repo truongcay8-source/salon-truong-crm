@@ -1551,4 +1551,8 @@ test('Sửa đầu phiếu nhập: thêm NCC + số phiếu + CK cả phiếu �
   assert.equal(db.prepare('SELECT cost FROM visits WHERE id=?').get(vid).cost, 121500);
   assert.equal((await o.post(`/purchases/${r.data.id}/pay`, { amount: 1215000, date: '2026-09-07' })).data.status, 'paid');
   assert.equal((await o.post(`/purchases/${r.data.id}/edit`, { discount: 200000 })).status, 400, 'đã trả nhiều hơn tổng mới');
+  // gỡ lần trả bấm nhầm → treo nợ lại, có hẹn trả
+  const pay = db.prepare('SELECT id FROM purchase_pays WHERE purchase_id=?').get(r.data.id);
+  const g = await o.del('/purchase-pays/' + pay.id);
+  assert.equal(g.status, 200); assert.equal(g.data.owe, 1215000); assert.equal(g.data.status, 'unpaid'); assert.equal(g.data.due_date, '2026-10-05');
 });

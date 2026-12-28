@@ -183,6 +183,19 @@ function mount(app, { OWNER }) {
     if (detail(p.id).owe <= 0) db.prepare('UPDATE purchases SET due_date=NULL WHERE id=?').run(p.id);
     res.json(detail(p.id));
   });
+  // Gỡ 1 lần "Trả NCC" bấm nhầm (Vinh 28/12): phiếu treo nợ lại, hẹn trả về mùng 5 tháng sau ngày phiếu nếu đang trống
+  app.delete('/api/purchase-pays/:id', OWNER, (req, res) => {
+    const x = db.prepare('SELECT * FROM purchase_pays WHERE id=?').get(int(req.params.id));
+    if (!x) throw new HttpError(404, 'Không tìm thấy lần trả');
+    const p = detail(x.purchase_id); if (p.deleted) throw bad('Phiếu đã xóa');
+    db.transaction(() => {
+      db.prepare('DELETE FROM purchase_pays WHERE id=?').run(x.id);
+      if (!p.due_date) { const [y, m] = p.date.split('-').map(Number); const d = new Date(Date.UTC(y, m, 5)).toISOString().slice(0, 10);
+        db.prepare('UPDATE purchases SET due_date=? WHERE id=?').run(d, p.id); }
+    })();
+    audit(req.user.id, 'purchase_pay_delete', 'purchases', p.id, { pay_id: x.id, amount: x.amount, date: x.date, method: x.method });
+    res.json(detail(p.id));
+  });
   app.post('/api/purchases/:id/due', OWNER, (req, res) => {
     db.prepare('UPDATE purchases SET due_date=? WHERE id=? AND deleted=0').run(isDate(req.body.due_date) ? req.body.due_date : null, int(req.params.id));
     res.json(detail(int(req.params.id)));

@@ -3001,7 +3001,7 @@ async function purchaseView(id, reload) {
     ${p.lines.map((l) => `<tr><td>${esc(l.name)}${l.sku ? ` <span class="muted small">${esc(l.sku)}</span>` : ''}</td><td class="num">${qtyFmt(l.qty)} ${esc(l.unit || '')}</td><td class="num">${money(l.list_price ?? l.unit_cost)}</td><td class="num">${money(Math.round(l.unit_cost))}</td><td class="num">${money(Math.round(l.qty * l.unit_cost))}</td></tr>`).join('')}</tbody></table></div>
     <div class="totals">${p.discount ? `<div class="stat-line"><span>Chiết khấu cả phiếu</span><span>−${money(p.discount)}</span></div>` : ''}<div class="stat-line"><b>Tổng phiếu</b><b>${money(p.total)}</b></div>
       <div class="stat-line"><span>Đã trả</span><span>${money(p.paid)} <span class="badge ${ST[p.status][1]}">${ST[p.status][0]}</span></span></div>
-      ${p.pays.map((x) => `<div class="small muted" style="padding-left:10px">${dmy(x.date)} · ${esc(x.method || '')} · ${money(x.amount)}</div>`).join('')}
+      ${p.pays.map((x) => `<div class="small muted row" style="padding-left:10px;gap:6px;align-items:center">${dmy(x.date)} · ${esc(x.method || '')} · ${money(x.amount)}<button class="btn sm" data-ppx="${x.id}" style="color:var(--bad);margin-left:auto">Gỡ (bấm nhầm)</button></div>`).join('')}
       ${p.owe ? `<div class="stat-line"><span>Hẹn trả NCC</span><span><input type="date" id="ppDue" value="${p.due_date || ''}" style="width:auto"></span></div>` : ''}</div>
     ${p.owe ? `<form id="ppf" class="row" style="gap:6px;flex-wrap:wrap;margin-top:8px"><input name="amount" inputmode="numeric" value="${p.owe}" style="width:130px"><select name="method" style="width:auto"><option>Chuyển khoản</option><option>Tiền mặt</option></select><input type="date" name="date" value="${S.today}" style="width:auto"><button class="btn sm primary">Trả NCC</button></form>` : ''}
     <details class="rm-done" style="margin-top:8px"${p.supplier ? '' : ' open'}><summary>Sửa NCC · số phiếu · chiết khấu cả phiếu</summary>
@@ -3012,6 +3012,10 @@ async function purchaseView(id, reload) {
     <div class="err"></div><div class="modal-foot"><button class="btn danger" id="ppDel">Xóa phiếu (trừ lại kho)</button></div>`, true);
   $('#ppe').onsubmit = (e) => { e.preventDefault(); guard($('#ppe button'), async () => { const r = await api(`/purchases/${p.id}/edit`, { method: 'POST', body: formData($('#ppe')) }); toast('Đã lưu phiếu · tổng ' + money(r.total)); closeModal(); reload(); purchaseView(p.id, reload); }); };
   if ($('#ppf')) $('#ppf').onsubmit = (e) => { e.preventDefault(); guard($('#ppf button'), async () => { await api(`/purchases/${p.id}/pay`, { method: 'POST', body: formData($('#ppf')) }); toast('Đã ghi trả NCC'); closeModal(); reload(); }); };
+  $$('[data-ppx]').forEach((bt) => (bt.onclick = () => guard(bt, async () => {
+    const x = p.pays.find((y) => String(y.id) === bt.dataset.ppx);
+    if (!confirm(`Gỡ lần trả ${money(x.amount)} ngày ${dmy(x.date)}? Phiếu sẽ treo nợ NCC lại.`)) return;
+    await api('/purchase-pays/' + x.id, { method: 'DELETE' }); toast('Đã gỡ lần trả, phiếu treo nợ lại'); closeModal(); reload(); purchaseView(p.id, reload); })));
   if ($('#ppDue')) $('#ppDue').onchange = () => guard($('#ppDue'), async () => { await api(`/purchases/${p.id}/due`, { method: 'POST', body: { due_date: $('#ppDue').value } }); toast('Đã lưu hẹn trả'); reload(); });
   $('#ppDel').onclick = () => guard($('#ppDel'), async () => { if (!confirm(`Xóa phiếu ${p.code}? Kho sẽ trừ lại ${p.lines.length} mặt hàng.`)) return; await api('/purchases/' + p.id, { method: 'DELETE' }); toast('Đã xóa phiếu'); closeModal(); reload(); });
 }
