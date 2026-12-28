@@ -3983,7 +3983,7 @@ VIEWS.excel = async (main) => {
       <div class="err"></div><div class="row" style="margin-top:12px"><button class="btn" id="gsSave">Lưu link</button><button class="btn" id="gsPrev">Xem trước</button><button class="btn primary" id="gsRun">🔄 Đồng bộ ngay</button></div>
       <div id="gsRes"></div></div>` : '') + `<div class="grid two">
     <details class="card"><summary><h3 style="display:inline">Tải sổ cũ</h3> <span class="small muted">file chi phí, sổ đặt lịch, Nhật ký, CRM cũ</span></summary>
-      <div class="small" style="background:#fff7e0;border-radius:8px;padding:8px;margin-bottom:6px">🧴 <b>Nhập hàng mỹ phẩm từ file chi phí:</b> chọn file <i>theo-doi-chi-phi…xlsx</i> → bấm <b>Xem trước</b> (chưa lưu) → thấy đúng thì bấm <b>Nhập vào hệ thống</b>. Tải lại nhiều lần không bị trùng.</div>
+      <div class="small" style="background:var(--warn-soft);border-radius:8px;padding:8px;margin-bottom:6px">🧴 <b>Nhập hàng mỹ phẩm từ file chi phí:</b> chọn file <i>theo-doi-chi-phi…xlsx</i> → bấm <b>Xem trước</b> (chưa lưu) → thấy đúng thì bấm <b>Nhập vào hệ thống</b>. Tải lại nhiều lần không bị trùng.</div>
       <div class="small muted">Nhận các mẫu: <b>Salon Nếp – Nhật ký</b> (khách, nhật ký dịch vụ, danh mục), <b>CRM Nếp Hair</b> (CRM Khách, lịch hẹn đã đặt), <b>Sổ đặt lịch</b> (tab Tháng 10, Tháng 11… + Quản lý Thẻ 1Tr) , <b>sổ nhập mỹ phẩm/hóa chất</b> (file theo dõi chi phí, tab "Nhập mỹ phẩm" → vào Kho) và file <b>xuất từ phần mềm này</b>.
       Khách trùng được ghép theo mã cũ → SĐT → tên. Nhập lại cùng file không bị nhân đôi.</div>
       <form id="imp"><label>File .xlsx</label><input type="file" name="file" accept=".xlsx" required>
