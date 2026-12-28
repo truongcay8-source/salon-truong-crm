@@ -106,10 +106,10 @@ test('Nhập hàng: hẹn trả NCC → nhắc trả; hàng bán lẻ chưa có 
   const P = require('../server/purchase');
   const L = require('../server/logic');
   const tpl = await X.template('purchase');
-  // Ngày, Số phiếu, NCC, Tên hàng, Loại, ĐV, SL, Giá, CK, Giá bán, Đã trả, Trả bằng, Hẹn trả, Ghi chú
+  // Ngày, Số phiếu, NCC, Tên hàng, Loại, ĐV, SL, Giá, CK, Giá bán, Đã trả, Trả bằng, Chờ xác nhận, Hẹn trả, Ghi chú
   const due = L.addDays(L.today(), 2).split('-').reverse().join('/');
   const buf = await fill(tpl, [
-    [L.today().split('-').reverse().join('/'), 'BH007686', 'Davines', 'Kem giữ nếp Test Paste 125ml', 'Bán lẻ', 'Hộp', 5, 435000, null, null, null, null, due],
+    [L.today().split('-').reverse().join('/'), 'BH007686', 'Davines', 'Kem giữ nếp Test Paste 125ml', 'Bán lẻ', 'Hộp', 5, 435000, null, null, null, null, null, due],
     [L.today().split('-').reverse().join('/'), 'BH007686', 'Davines', 'Kem giữ nếp Test Paste 125ml', 'Bán lẻ', 'Hộp', 1, 435000, 435000],
   ]);
   let r = await X.run('purchase', buf, u, { apply: false });
@@ -122,4 +122,27 @@ test('Nhập hàng: hẹn trả NCC → nhắc trả; hàng bán lẻ chưa có 
   assert.ok(P.dueSoon(3).some((x) => x.id === p.id && x.owe === 2175000));
   // Chưa trả NCC vẫn có hàng trong kho để bán
   assert.equal(stock(m.id), 6);
+});
+
+test('Phiếu chờ xác nhận (Hằng Hair): chưa cộng kho, chưa nợ NCC; Xác nhận → nhập thật; Hủy → bỏ', async () => {
+  const u = owner();
+  const P = require('../server/purchase');
+  const L = require('../server/logic');
+  const d = L.today().split('-').reverse().join('/');
+  const tpl = await X.template('purchase');
+  // ..., Trả bằng, Chờ xác nhận, Hẹn trả, Ghi chú
+  const buf = await fill(tpl, [
+    [d, 'K18-HANG', 'K18', 'Dầu gội Test K18 250ml', 'Bán lẻ', 'Chai', 1, 562000, null, null, null, null, 'x'],
+    [d, 'K18-HANG', 'K18', 'Dầu xả Test K18 250ml', 'Bán lẻ', 'Chai', 1, 562000],
+  ]);
+  let r = await X.run('purchase', buf, u, { apply: true });
+  assert.ok(!db.prepare("SELECT 1 FROM materials WHERE name='Dầu gội Test K18 250ml'").get(), 'chưa tạo hàng');
+  assert.ok(!db.prepare("SELECT 1 FROM purchases WHERE ref_no='K18-HANG'").get(), 'chưa có phiếu nhập / nợ NCC');
+  const ds = P.drafts(); assert.equal(ds.length, 1); assert.equal(ds[0].total, 1124000);
+  r = await X.run('purchase', buf, u, { apply: true });
+  assert.equal(P.drafts().length, 1, 'nhập lại file không tạo phiếu chờ thứ 2');
+  const cf = P.create({ ...JSON.parse(db.prepare('SELECT body FROM purchase_drafts WHERE id=?').get(ds[0].id).body) }, u);
+  assert.equal(cf.total, 1124000);
+  const m = db.prepare("SELECT * FROM materials WHERE name='Dầu gội Test K18 250ml'").get();
+  assert.equal(stock(m.id), 1); assert.equal(m.sell_price, 731000);
 });

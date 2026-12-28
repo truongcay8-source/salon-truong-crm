@@ -30,6 +30,12 @@ CREATE TABLE IF NOT EXISTS purchase_pays (
   created_by INTEGER REFERENCES users(id),
   created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );`);
+// Vinh 28/12: phiếu chưa chắc là hàng của tiệm (vd phiếu ghi bán cho salon khác) → "chờ xác nhận": CHƯA cộng kho, CHƯA nợ NCC.
+// Bấm Xác nhận → thành phiếu nhập thật; bấm Hủy nếu không phải hàng của tiệm.
+db.exec(`CREATE TABLE IF NOT EXISTS purchase_drafts (
+  id INTEGER PRIMARY KEY, date TEXT NOT NULL, supplier TEXT, ref_no TEXT, total INTEGER NOT NULL DEFAULT 0, body TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending', purchase_id INTEGER, note TEXT,
+  created_by INTEGER REFERENCES users(id), created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')), done_by INTEGER, done_at TEXT)`);
 const has = (t, c) => db.prepare(`PRAGMA table_info(${t})`).all().some((x) => x.name === c);
 if (!has('stock_moves', 'purchase_id')) db.exec('ALTER TABLE stock_moves ADD COLUMN purchase_id INTEGER; CREATE INDEX IF NOT EXISTS idx_moves_pur ON stock_moves(purchase_id)');
 if (!has('stock_moves', 'list_price')) db.exec('ALTER TABLE stock_moves ADD COLUMN list_price REAL');
@@ -59,6 +65,20 @@ function dueSoon(days) {
   return db.prepare("SELECT * FROM purchases WHERE deleted=0 AND due_date IS NOT NULL AND due_date<=? ORDER BY due_date, id").all(lim).map(head).filter((p) => p.owe > 0)
     .map((p) => ({ id: p.id, code: p.code, date: p.date, supplier: p.supplier, ref_no: p.ref_no, due_date: p.due_date, owe: p.owe, late: p.due_date < today() }));
 }
+function holdDraft(b, user) {
+  const date = isDate(b.date) ? b.date : today();
+  const total = Math.max(0, Math.round(b.lines.reduce((a, l) => a + (Number(l.qty) || 0) * ((Number(l.price) || 0) - (Number(l.discount) || 0)), 0)) - Math.max(0, Math.round(Number(b.discount) || 0)));
+  const { hold, ...body } = b; void hold;
+  const id = db.prepare('INSERT INTO purchase_drafts(date,supplier,ref_no,total,body,note,created_by) VALUES (?,?,?,?,?,?,?)')
+    .run(date, str(b.supplier), str(b.ref_no), total, JSON.stringify({ ...body, date }), str(b.note), user.id).lastInsertRowid;
+  audit(user.id, 'purchase_hold', 'purchase_drafts', id, { supplier: b.supplier, total });
+  return { draft: true, id, total, code: 'Chờ xác nhận', line_count: b.lines.length, created: 0, owe: 0 };
+}
+function drafts() {
+  return db.prepare("SELECT d.*, u.full_name by_name FROM purchase_drafts d LEFT JOIN users u ON u.id=d.created_by WHERE d.status='pending' ORDER BY d.date, d.id").all()
+    .map((d) => { const b = JSON.parse(d.body); const { body, ...rest } = d; void body;
+      return { ...rest, lines: b.lines.map((l) => ({ name: l.new ? l.new.name : (db.prepare('SELECT name FROM materials WHERE id=?').get(l.material_id) || {}).name, qty: l.qty, price: l.price, discount: l.discount || 0 })) }; });
+}
 // Tiền trả NCC trong kỳ (cho dòng tiền) – phiếu đã xóa không tính
 function paidBetween(from, to) {
   return db.prepare(`SELECT COALESCE(SUM(x.amount),0) s FROM purchase_pays x JOIN purchases p ON p.id=x.purchase_id WHERE p.deleted=0 AND x.date BETWEEN ? AND ?`).get(from, to).s;
@@ -67,6 +87,7 @@ function paidBetween(from, to) {
 function create(b, user) {
   const lines = Array.isArray(b.lines) ? b.lines : [];
   if (!lines.length) throw bad('Phiếu chưa có hàng');
+  if (b.hold) return holdDraft(b, user);
   const date = isDate(b.date) ? b.date : today();
   const supplier = str(b.supplier), refNo = str(b.ref_no);
   if (refNo && !b.force) {
@@ -166,6 +187,20 @@ function mount(app, { OWNER }) {
     db.prepare('UPDATE purchases SET due_date=? WHERE id=? AND deleted=0').run(isDate(req.body.due_date) ? req.body.due_date : null, int(req.params.id));
     res.json(detail(int(req.params.id)));
   });
+  app.get('/api/purchase-drafts', OWNER, (req, res) => res.json(drafts()));
+  app.post('/api/purchase-drafts/:id/:act', OWNER, (req, res) => {
+    const d = db.prepare("SELECT * FROM purchase_drafts WHERE id=? AND status='pending'").get(int(req.params.id));
+    if (!d) throw new HttpError(404, 'Phiếu chờ đã xử lý hoặc không có');
+    if (req.params.act === 'cancel') {
+      db.prepare("UPDATE purchase_drafts SET status='cancelled', done_by=?, done_at=datetime('now','localtime') WHERE id=?").run(req.user.id, d.id);
+      audit(req.user.id, 'purchase_draft_cancel', 'purchase_drafts', d.id, { total: d.total });
+      return res.json({ ok: true });
+    }
+    if (req.params.act !== 'confirm') throw bad('Thao tác không hợp lệ');
+    const r = create({ ...JSON.parse(d.body), force: req.body && req.body.force }, req.user);
+    db.prepare("UPDATE purchase_drafts SET status='confirmed', purchase_id=?, done_by=?, done_at=datetime('now','localtime') WHERE id=?").run(r.id, req.user.id, d.id);
+    res.json(r);
+  });
   app.delete('/api/purchases/:id', OWNER, (req, res) => {
     const p = detail(int(req.params.id)); if (p.deleted) throw bad('Phiếu đã xóa');
     db.transaction(() => {
@@ -177,4 +212,4 @@ function mount(app, { OWNER }) {
   });
 }
 
-module.exports = { mount, create, detail, paidBetween, dueSoon, sellFrom, markup };
+module.exports = { drafts, mount, create, detail, paidBetween, dueSoon, sellFrom, markup };

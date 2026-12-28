@@ -53,6 +53,7 @@ const TYPES = {
       ['sell', 'Giá bán cho khách', 14, false, 'Hàng bán lẻ. Trống: hàng chưa có giá → app tự đặt = giá nhập sau chiết khấu + 30% (đổi % ở Cài đặt › Tham số); hàng đã có giá → giữ nguyên'],
       ['paid', 'Đã trả NCC', 14, false, 'Tiền đã trả cho CẢ phiếu – ghi 1 lần ở 1 dòng. Trống = chưa trả (thành nợ NCC)'],
       ['method', 'Trả bằng', 12, false, '"Tiền mặt" hoặc "Chuyển khoản"'],
+      ['hold', 'Chờ xác nhận', 12, false, 'Ghi "x" nếu chưa chắc là hàng của tiệm: phiếu nằm chờ, CHƯA cộng kho, CHƯA nợ NCC. Bấm Xác nhận / Hủy ở Kho › Nhập hàng. Ghi 1 lần ở 1 dòng'],
       ['due', 'Hẹn trả NCC', 12, false, 'Chưa trả hết: ngày hẹn trả (vd 05/01/2027). Đến hạn app nhắc ở Nhắc nhở. Ghi 1 lần ở 1 dòng'],
       ['note', 'Ghi chú', 24, false, ''],
     ],
@@ -213,7 +214,7 @@ function checkPurchase(rows) {
       else warns.push('Hàng mới → app tạo mới' + (text(r.kind) ? '' : ' (loại: Dùng cho dịch vụ)'));
     }
     return { row: r.row, errs, warns, date, ref: text(r.ref), supplier: text(r.supplier), name, mat, kind, unit: text(r.unit), qty, price: Math.round(price || 0), disc: disc || 0,
-      sell: sellN == null || !(sellN >= 0) ? null : Math.round(sellN), paid: paid || 0, due: dateOf(r.due), method: /mat|tm/.test(fold(r.method)) ? 'Tiền mặt' : 'Chuyển khoản', note: text(r.note) };
+      sell: sellN == null || !(sellN >= 0) ? null : Math.round(sellN), paid: paid || 0, hold: !!text(r.hold), due: dateOf(r.due), method: /mat|tm/.test(fold(r.method)) ? 'Tiền mặt' : 'Chuyển khoản', note: text(r.note) };
   });
   // Gom phiếu: cùng ngày + số phiếu + NCC
   const groups = new Map();
@@ -227,6 +228,9 @@ function checkPurchase(rows) {
     g.total = g.lines.reduce((a, l) => a + l.qty * (l.price - l.disc), 0);
     g.paid = Math.min(g.total, g.lines.reduce((a, l) => a + l.paid, 0));
     g.due = (g.lines.find((l) => l.due) || {}).due || null;
+    g.hold = g.lines.some((l) => l.hold);
+    if (g.ref) { const dd = db.prepare("SELECT id FROM purchase_drafts WHERE status='pending' AND ref_no=? AND IFNULL(supplier,'')=?").get(g.ref, g.supplier || ''); if (dd) g.dupDraft = true; }
+    if (g.hold) g.lines[0].warns.push('Chờ xác nhận: chưa cộng kho, chưa nợ NCC – bấm Xác nhận / Hủy ở Kho › Nhập hàng');
     // Gợi ý giá bán lẻ tự đặt (+%) và cảnh báo có thể đã nhập (cùng hàng, cùng ngày, cùng số lượng)
     const P = require('./purchase'), mk = P.markup();
     for (const l of g.lines) {
@@ -253,6 +257,7 @@ function checkPurchase(rows) {
     g.bad = g.lines.some((l) => l.errs.length);
     for (const l of g.lines) {
       if (g.dup) l.skip = `Đã nhập (${g.dup}) – bỏ qua`;
+      else if (g.dupDraft) l.skip = 'Đã có phiếu chờ xác nhận cùng số – bỏ qua';
       else if (g.bad && !l.errs.length) l.skip = 'Phiếu có dòng lỗi – bỏ cả phiếu';
     }
   }
@@ -344,10 +349,11 @@ function applyPurchase(rows, user) {
   const { lines, groups } = checkPurchase(rows);
   let made = 0, newItems = 0, total = 0, owe = 0;
   for (const g of groups) {
-    if (g.dup || g.bad) continue;
+    if (g.dup || g.bad || g.dupDraft) continue;
     const r = P.create({ date: g.date, supplier: g.supplier, ref_no: g.ref, note: 'Nhập theo mẫu Excel' + (g.lines.map((l) => l.note).filter(Boolean).length ? ' · ' + g.lines.map((l) => l.note).filter(Boolean).join('; ') : ''),
-      paid: g.paid, due_date: g.due, pay_method: (g.lines.find((l) => l.paid) || g.lines[0]).method,
+      paid: g.paid, due_date: g.due, hold: g.hold, pay_method: (g.lines.find((l) => l.paid) || g.lines[0]).method,
       lines: g.lines.map((l) => ({ material_id: l.mat ? l.mat.id : null, new: l.mat ? null : { name: l.name, kind: l.kind, unit: l.unit }, qty: l.qty, price: l.price, discount: l.disc, sell_price: l.sell })) }, user);
+    if (r.draft) { made++; g.lines.forEach((l) => { l.after = '→ chờ xác nhận (chưa cộng kho)'; }); continue; }
     made++; newItems += r.created; total += r.total; owe += r.owe;
     g.lines.forEach((l, i) => { l.after = i === 0 ? `→ ${r.code}${r.owe ? ` · nợ NCC ${r.owe.toLocaleString('vi-VN')}${r.due_date ? ', hẹn trả ' + r.due_date.split('-').reverse().join('/') : ''}` : ''}` : `→ ${r.code}`; });
   }

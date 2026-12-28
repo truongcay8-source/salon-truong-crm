@@ -1020,7 +1020,7 @@ app.get('/api/reminders', (req, res) => {
   r.warranty = require('./warranty').active(today(), null, true).sort((a, b) => a.until.localeCompare(b.until));
   if (req.user.role === 'staff') r.warranty = r.warranty.filter((v) => v.main_staff_id === req.user.id);
   if (req.user.role === 'owner') r.warranty_jobs = require('./warranty').jobs(today().slice(0, 8) + '01', today());
-  if (req.user.role === 'owner') { r.supplier_due = require('./purchase').dueSoon(3); r.counts.supplier_due = r.supplier_due.length; }
+  if (req.user.role === 'owner') { r.supplier_due = require('./purchase').dueSoon(3); r.counts.supplier_due = r.supplier_due.length; r.purchase_drafts = require('./purchase').drafts(); r.counts.purchase_drafts = r.purchase_drafts.length; }
   res.json(r);
 });
 // Khách phụ trách theo thợ: nhân viên chỉ xem dòng của mình, không có số tiền

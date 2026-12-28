@@ -2492,6 +2492,7 @@ VIEWS.reminders = async (main) => {
       m.ordered_at ? '<span class="badge ok">Đã gọi</span>' : `<button class="btn sm" data-ord="${m.id}">Đã gọi hàng</button>`)).join('') + '<div class="small" style="margin-top:6px"><a href="#stock?tab=levels&st=need">Xem tồn kho</a></div>']] : []),
     ...(r.supplier_due && r.supplier_due.length ? [['supplier_due', 'Trả NCC', r.supplier_due.length, r.supplier_due.length, () => r.supplier_due.map((p) => item({}, `<b>${esc(p.supplier || '?')}</b> <span class="small muted">${esc(p.ref_no || p.code)} · nhập ${dmy(p.date).slice(0, 5)}</span> <span class="badge ${p.late ? 'bad' : 'warn'}">${p.late ? 'quá hẹn ' : 'hẹn '}${dmy(p.due_date).slice(0, 5)}</span> <b>${money(p.owe)}</b>`,
       `<button class="btn sm primary" data-pv="${p.id}">Trả NCC</button>`)).join('')]] : []),
+    ...(r.purchase_drafts && r.purchase_drafts.length ? [['purchase_drafts', 'Phiếu chờ xác nhận', r.purchase_drafts.length, r.purchase_drafts.length, () => draftsCard(r.purchase_drafts).replace(/^<div class="card"[^>]*>/, '<div>')]] : []),
     ...(r.expenses && r.expenses.pending_count ? [['expenses', 'Chi chờ duyệt', r.expenses.pending_count, 1, () => `<div class="stat-line"><span>${r.expenses.pending_count} khoản · ${money(r.expenses.pending_amount)} · quỹ còn ${money(r.expenses.balance)}</span><a class="btn sm primary" href="#expenses">Duyệt</a></div>`]] : []),
     ...(r.warranty && r.warranty.length ? [['warranty', 'Bảo hành', 0, r.warranty.length, () => r.warranty.map((x) => item({}, `<b>${cl(x.customer_id, x.customer_name)}</b> <span class="small">${x.warranties.map((w) => esc(w.label.replace(/ \(.*\)/, ''))).join(', ')} · đến <b>${dmy(x.until).slice(0, 5)}</b></span> <span class="small muted">${x.staff_name ? esc(x.staff_name) : ''}</span>`,
       isOwner() ? `<button class="btn sm" data-wj="${x.id}">Làm lại BH</button>` : '')).join('') + `<div class="small muted" style="margin-top:6px">${esc(WARRANTY_EXCLUDE)}</div>`
@@ -2512,6 +2513,7 @@ VIEWS.reminders = async (main) => {
   $$('[data-wjdel]', main).forEach((b) => (b.onclick = () => guard(b, async () => { if (!confirm('Xóa lần ghi bảo hành này? Lương sẽ cộng lại.')) return; await api('/warranty-jobs/' + b.dataset.wjdel, { method: 'DELETE' }); VIEWS.reminders(main); })));
   $$('[data-ord]', main).forEach((b) => (b.onclick = () => guard(b, async () => { await api(`/stock/${b.dataset.ord}/ordered`, { method: 'POST', body: {} }); refreshReminderBadge(); VIEWS.reminders(main); })));
   $$('[data-pv]', main).forEach((b) => (b.onclick = () => purchaseView(Number(b.dataset.pv), () => { refreshReminderBadge(); VIEWS.reminders(main); })));
+  bindDrafts(main, () => VIEWS.reminders(main));
   $('#rsf').onchange = (e) => go('reminders', { staff: e.target.value, ...(S.params.tab ? { tab: S.params.tab } : {}) });
   $$('[data-done]', main).forEach((b) => (b.onclick = () => guard(b, async () => { await api('/reminders/done', { method: 'POST', body: JSON.parse(b.dataset.done) }); refreshReminderBadge(); VIEWS.reminders(main); })));
   $$('[data-paid]', main).forEach((b) => (b.onclick = () => guard(b, async () => { await api(`/appointments/${b.dataset.paid}/pay-note`, { method: 'POST', body: { pay_note: b.dataset.m } }); toast('Đã ghi thu: ' + b.dataset.m); VIEWS.reminders(main); refreshReminderBadge(); })));
@@ -2899,6 +2901,7 @@ async function purchaseForm(after, preset) {
       <div id="pfDueW" style="display:none"><label>Hẹn trả NCC</label><input type="date" name="due_date" value="${(() => { const [y, m] = S.today.split('-').map(Number); return m === 12 ? `${y + 1}-01-05` : `${y}-${String(m + 1).padStart(2, '0')}-05`; })()}"></div>
     </div>
     <div class="small muted">Chưa trả NCC vẫn cộng kho, bán được bình thường. Đến hạn trả app nhắc ở Nhắc nhở.</div>
+    <label class="small" style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" name="hold" style="width:auto"> Chưa chắc hàng của tiệm: để <b>chờ xác nhận</b> (chưa cộng kho, chưa nợ NCC)</label>
     <div class="err"></div><div class="modal-foot"><button type="button" class="btn" onclick="closeModal()">Hủy</button><button class="btn primary" id="pfSave">Lưu phiếu → cộng kho</button></div></form>`, true);
   const f = $('#pf');
   const n = (x) => Math.max(0, Number(String(x ?? '').replace(/[^\d.]/g, '')) || 0);
@@ -2963,14 +2966,31 @@ async function purchaseForm(after, preset) {
     const bad = lines.find((l) => l.new && !l.new.unit); if (bad) throw new Error(`Hàng mới “${bad.new.name}”: chọn ĐVT (tuýp, chai, hộp…)`);
     const sub = lines.reduce((a, l) => a + Math.round(n(l.qty) * (n(l.price) - n(l.discount))), 0), total = sub - Math.min(sub, n(f.discount.value));
     const paid = f.pay.value === 'no' ? 0 : f.pay.value === 'part' ? n(f.paid_part.value) : total;
-    const body = { supplier: f.supplier.value, ref_no: f.ref_no.value, date: f.date.value, note: f.note.value, due_date: ['no', 'part'].includes(f.pay.value) ? f.due_date.value : '', discount: n(f.discount.value), paid, pay_method: f.pay.value === 'tm' ? 'Tiền mặt' : 'Chuyển khoản',
+    const body = { supplier: f.supplier.value, ref_no: f.ref_no.value, date: f.date.value, note: f.note.value, due_date: ['no', 'part'].includes(f.pay.value) ? f.due_date.value : '', hold: f.hold.checked ? 1 : 0, discount: n(f.discount.value), paid, pay_method: f.pay.value === 'tm' ? 'Tiền mặt' : 'Chuyển khoản',
       lines: lines.map((l) => ({ material_id: l.material_id || null, new: l.new || null, qty: n(l.qty), price: n(l.price), discount: n(l.discount), sell_price: l.sell_price === '' ? '' : n(l.sell_price), sku: l.sku })) };
     let r; try { r = await api('/purchases', { method: 'POST', body }); }
     catch (err) { if (err.status !== 409 || !confirm(err.message + '\n\nVẫn nhập?')) throw err; r = await api('/purchases', { method: 'POST', body: { ...body, force: 1 } }); }
+    if (r.draft) { closeModal(); toast(`Đã lưu phiếu chờ xác nhận ${money(r.total)} – chưa cộng kho`); if (after) after(); return; }
     closeModal(); toast(`Đã nhập ${r.code}: ${r.line_count} mặt hàng, ${money(r.total)}${r.created ? ` · tạo ${r.created} hàng mới` : ''}${r.auto_sell && r.auto_sell.length ? ` · tự đặt giá bán ${r.auto_sell.length} hàng (+${meta.markup}%)` : ''}`);
     S.materials = await api('/materials?all=1'); if (after) after();
   }); };
   draw(); q.focus();
+}
+// Phiếu chờ xác nhận (chưa chắc hàng của tiệm): Xác nhận → cộng kho + nợ NCC; Hủy nếu không phải
+function draftsCard(list) {
+  return list.length ? `<div class="card" style="border-color:var(--warn)"><h3>Phiếu chờ xác nhận <span class="badge warn">${list.length}</span></h3><div class="small muted">Chưa cộng kho, chưa tính nợ NCC. Đúng hàng của tiệm thì bấm Xác nhận, không phải thì Hủy.</div>
+    ${list.map((d) => `<div class="rm-row"><div class="rm-main"><b>${esc(d.supplier || '?')}</b> <span class="small muted">${dmy(d.date).slice(0, 5)}${d.ref_no ? ' · ' + esc(d.ref_no) : ''}${d.note ? ' · ' + esc(d.note) : ''}</span> <b>${money(d.total)}</b>
+      <div class="small muted">${d.lines.map((l) => `${esc(l.name || '?')} × ${qtyFmt(l.qty)}`).join(' · ')}</div></div>
+      <div class="rm-act"><button class="btn sm primary" data-pdok="${d.id}">Xác nhận</button><button class="btn sm" data-pdno="${d.id}" style="color:var(--bad)">Hủy</button></div></div>`).join('')}</div>` : '';
+}
+function bindDrafts(root, after) {
+  $$('[data-pdok]', root).forEach((b) => (b.onclick = () => guard(b, async () => {
+    let r; try { r = await api(`/purchase-drafts/${b.dataset.pdok}/confirm`, { method: 'POST', body: {} }); }
+    catch (err) { if (err.status !== 409 || !confirm(err.message + '\n\nVẫn nhập?')) throw err; r = await api(`/purchase-drafts/${b.dataset.pdok}/confirm`, { method: 'POST', body: { force: 1 } }); }
+    toast(`Đã xác nhận → ${r.code}, cộng kho ${r.line_count} mặt hàng${r.owe ? ', nợ NCC ' + money(r.owe) : ''}`); refreshReminderBadge(); after(); })));
+  $$('[data-pdno]', root).forEach((b) => (b.onclick = () => guard(b, async () => {
+    if (!confirm('Hủy phiếu này? Không phải hàng của tiệm, không cộng kho.')) return;
+    await api(`/purchase-drafts/${b.dataset.pdno}/cancel`, { method: 'POST', body: {} }); toast('Đã hủy phiếu chờ'); refreshReminderBadge(); after(); })));
 }
 async function purchaseView(id, reload) {
   const p = await api('/purchases/' + id);
@@ -3008,10 +3028,10 @@ VIEWS.stock = async (main) => {
 
   if (tab === 'purchases') {
     const from = S.params.from || S.today.slice(0, 8) + '01', to = S.params.to || S.today;
-    const r = await api(`/purchases?from=${from}&to=${to}`);
+    const [r, drafts] = await Promise.all([api(`/purchases?from=${from}&to=${to}`), api('/purchase-drafts')]);
     const ST = { paid: ['Đã trả', 'ok'], partial: ['Trả 1 phần', 'warn'], unpaid: ['Chưa trả', 'bad'] };
     const rowsHtml = (list) => list.map((p) => `<tr class="click" data-pv="${p.id}"><td>${dmy(p.date)}</td><td class="muted">${esc(p.code)}</td><td>${esc(p.supplier || '')}${p.ref_no ? `<div class="small muted">${esc(p.ref_no)}</div>` : ''}</td><td class="num">${p.line_count}</td><td class="num"><b>${money(p.total)}</b></td><td><span class="badge ${ST[p.status][1]}">${ST[p.status][0]}${p.status === 'partial' ? ' · nợ ' + money(p.owe) : ''}</span></td></tr>`).join('');
-    main.innerHTML = top + (r.owing.length ? `<div class="card" style="border-color:var(--warn)"><h3>💳 Còn nợ NCC <span class="badge bad">${money(r.owe_total)}</span></h3><div class="small muted">Bấm phiếu → Trả NCC. Tiền chỉ tính ra (dòng tiền) vào ngày trả.</div>
+    main.innerHTML = top + draftsCard(drafts) + (r.owing.length ? `<div class="card" style="border-color:var(--warn)"><h3>💳 Còn nợ NCC <span class="badge bad">${money(r.owe_total)}</span></h3><div class="small muted">Bấm phiếu → Trả NCC. Tiền chỉ tính ra (dòng tiền) vào ngày trả.</div>
         ${r.owing.map((p) => `<div class="stat-line click" data-pv="${p.id}"><span>${dmy(p.date).slice(0, 5)} · <b>${esc(p.supplier || '?')}</b> <span class="muted small">${esc(p.code)}${p.ref_no ? ' · ' + esc(p.ref_no) : ''}</span>${p.due_date ? ` <span class="badge ${p.due_date < S.today ? 'bad' : 'warn'}">hẹn ${dmy(p.due_date).slice(0, 5)}</span>` : ''}</span><b class="warn-t">${money(p.owe)}</b></div>`).join('')}</div>` : '') +
       `<div class="card"><div class="row"><input type="date" id="f" value="${from}" style="width:auto"> → <input type="date" id="t" value="${to}" style="width:auto"><button class="btn sm" id="go">Xem</button><span class="spacer"></span><span class="small">Tổng nhập: <b>${money(r.total)}</b></span></div>
       ${r.rows.length ? `<div class="table-wrap" style="margin-top:8px"><table class="cardify"><thead><tr><th>Ngày</th><th>Phiếu</th><th>NCC</th><th class="num">Mặt hàng</th><th class="num">Tổng</th><th>Thanh toán</th></tr></thead><tbody>${rowsHtml(r.rows)}</tbody></table></div>`
@@ -3020,6 +3040,7 @@ VIEWS.stock = async (main) => {
     bindTop();
     $('#go').onclick = () => go('stock', { tab, from: $('#f').value, to: $('#t').value });
     $$('[data-pv]', main).forEach((x) => (x.onclick = () => purchaseView(x.dataset.pv, reload)));
+    bindDrafts(main, reload);
     return;
   }
 
