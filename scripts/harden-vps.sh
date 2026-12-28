@@ -30,12 +30,14 @@ MaxAuthTries 3
 LoginGraceTime 30
 X11Forwarding no
 CONF
+mkdir -p /run/sshd
 sshd -t
-systemctl reload ssh 2>/dev/null || systemctl reload sshd
+# Ubuntu 24.04+ bật ssh theo kiểu socket: reload khi dịch vụ đang chạy, không thì restart (phiên đang mở không bị ngắt)
+systemctl reload ssh 2>/dev/null || systemctl restart ssh 2>/dev/null || systemctl restart sshd
 
 echo "==> Tường lửa"
 apt-get update -y >/dev/null
-apt-get install -y ufw fail2ban unattended-upgrades >/dev/null
+apt-get install -y ufw fail2ban python3-systemd unattended-upgrades >/dev/null
 ufw default deny incoming >/dev/null
 ufw default allow outgoing >/dev/null
 ufw allow OpenSSH >/dev/null; ufw allow 80/tcp >/dev/null; ufw allow 443/tcp >/dev/null
@@ -45,6 +47,8 @@ echo "==> fail2ban (chặn IP dò mật khẩu)"
 cat > /etc/fail2ban/jail.d/salon.local <<'J'
 [sshd]
 enabled = true
+# Ubuntu mới có thể không còn /var/log/auth.log: đọc nhật ký từ systemd
+backend = systemd
 maxretry = 5
 findtime = 10m
 bantime = 1d
