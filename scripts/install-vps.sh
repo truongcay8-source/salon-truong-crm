@@ -48,9 +48,14 @@ After=network.target
 [Service]
 User=salon
 WorkingDirectory=$APP_DIR
-Environment=NODE_ENV=production PORT=$PORT DATA_DIR=$DATA_DIR COOKIE_SECURE=1 TZ=Asia/Ho_Chi_Minh
+Environment=NODE_ENV=production HOST=127.0.0.1 PORT=$PORT DATA_DIR=$DATA_DIR COOKIE_SECURE=1 TZ=Asia/Ho_Chi_Minh
 ExecStart=/usr/bin/node server/index.js
 Restart=always
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=$DATA_DIR
 RestartSec=3
 [Install]
 WantedBy=multi-user.target
