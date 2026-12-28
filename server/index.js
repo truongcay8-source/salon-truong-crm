@@ -236,7 +236,7 @@ app.post('/api/users/:id/reset-password', OWNER, (req, res) => {
 const publicSettings = () => { const s = { ...getSettings() }; delete s.anthropic_api_key; return s; };
 app.get('/api/settings', MGR, (req, res) => res.json(publicSettings()));
 app.put('/api/settings', OWNER, (req, res) => {
-  const allowed = ['salon_name', 'salon_address', 'salon_phone', 'bank_info', 'receipt_footer', 'return_days', 'birthday_days', 'card_expiry_days', 'card_low_balance', 'assistant_rate', 'assistant_rate_chem', 'card_new_rate', 'card_renewal_rate', 'payment_methods', 'surcharge_salon_rate', 'book_money_until', 'qr_bank', 'qr_account', 'qr_name', 'warranty_fee', 'warranty_asst_pct', 'warranty_staff_pct'];
+  const allowed = ['salon_name', 'salon_address', 'salon_phone', 'bank_info', 'receipt_footer', 'return_days', 'birthday_days', 'card_expiry_days', 'card_low_balance', 'assistant_rate', 'assistant_rate_chem', 'card_new_rate', 'card_renewal_rate', 'payment_methods', 'surcharge_salon_rate', 'book_money_until', 'qr_bank', 'qr_account', 'qr_name', 'warranty_fee', 'warranty_asst_pct', 'warranty_staff_pct', 'retail_markup'];
   const up = db.prepare('UPDATE settings SET value=? WHERE key=?');
   for (const k of allowed) if (req.body[k] != null) up.run(String(req.body[k]).trim(), k);
   audit(req.user.id, 'update_settings', 'settings', null, req.body);
@@ -350,7 +350,8 @@ app.get('/api/customers/:id', (req, res) => {
   c.family = family.members(id);
   c.hair_log = visits.filter((v) => v.hair_before || v.result || v.formula).slice(0, 20)
     .map((v) => ({ id: v.id, date: v.date, staff: v.main_staff_name, services: v.items.map((i) => i.name).join(' + '), hair_before: v.hair_before, result: v.result, formula: v.formula }));
-  c.debt = db.prepare(`SELECT COALESCE(SUM(${require('./debts').LEFT_SQL}),0) s FROM visits v WHERE v.customer_id=? AND v.status='done' AND v.debt>0 AND v.debt_paid_at IS NULL`).get(c.id).s;
+  c.debt = db.prepare(`SELECT COALESCE(SUM(${require('./debts').LEFT_SQL}),0) s FROM visits v WHERE v.customer_id=? AND v.status='done' AND v.debt>0 AND v.debt_paid_at IS NULL AND NOT (v.group_pay=1 AND v.date=?)`).get(c.id, today()).s;
+  c.pending = db.prepare(`SELECT COALESCE(SUM(${require('./debts').LEFT_SQL}),0) s FROM visits v WHERE v.customer_id=? AND v.status='done' AND v.debt>0 AND v.debt_paid_at IS NULL AND v.group_pay=1 AND v.date=?`).get(c.id, today()).s;
   c.stats = { visits: visits.length, spend: req.user.role !== 'owner' ? null : visits.reduce((s, v) => s + (v.total || 0), 0), last_visit: visits[0] ? visits[0].date : null };
   res.json(c);
 });
@@ -366,7 +367,8 @@ app.get('/api/customers/:id/quick', (req, res) => {
   c.visit_count = db.prepare("SELECT COUNT(*) n FROM visits WHERE customer_id=? AND status='done'").get(id).n;
   c.cards = db.prepare("SELECT * FROM cards WHERE customer_id=? AND status='active' ORDER BY id DESC").all(id).map(L.cardRow)
     .filter((x) => x.balance > 0).map((x) => ({ id: x.id, code: x.code, name: x.name, balance: x.balance, gift: x.sale_type === 'gift', expires_at: x.expires_at }));
-  c.debt = db.prepare(`SELECT COALESCE(SUM(${require('./debts').LEFT_SQL}),0) s FROM visits v WHERE v.customer_id=? AND v.status='done' AND v.debt>0 AND v.debt_paid_at IS NULL`).get(id).s;
+  c.debt = db.prepare(`SELECT COALESCE(SUM(${require('./debts').LEFT_SQL}),0) s FROM visits v WHERE v.customer_id=? AND v.status='done' AND v.debt>0 AND v.debt_paid_at IS NULL AND NOT (v.group_pay=1 AND v.date=?)`).get(id, today()).s;
+  c.pending = db.prepare(`SELECT COALESCE(SUM(${require('./debts').LEFT_SQL}),0) s FROM visits v WHERE v.customer_id=? AND v.status='done' AND v.debt>0 AND v.debt_paid_at IS NULL AND v.group_pay=1 AND v.date=?`).get(id, today()).s;
   c.today_appt = db.prepare(`SELECT a.id, a.time, a.service, a.staff_id, a.assistant_id, a.status, u.full_name staff_name, v.id visit_id, v.code visit_code FROM appointments a LEFT JOIN users u ON u.id=a.staff_id
     LEFT JOIN visits v ON v.id=a.visit_id AND v.status='done' WHERE a.customer_id=? AND a.date=? AND a.status IN ('booked','arrived','done') ORDER BY a.time LIMIT 1`).get(id, today()) || null;
   c.next_appt = db.prepare(`SELECT a.date, a.time, a.service, u.full_name staff_name FROM appointments a LEFT JOIN users u ON u.id=a.staff_id
@@ -442,10 +444,12 @@ const famgroup = require('./famgroup');
 app.get('/api/appointments/:id/group', (req, res) => res.json(famgroup.group(int(req.params.id), req.user)));
 // Vinh 23/12: ô sổ ghi sẵn dịch vụ + tiền ("C Lan uốn 1tr2", "gội 100+ủ lạnh 160") → bấm Thanh toán tự điền dòng dịch vụ + giá
 app.get('/api/appointments/:id/guess-items', (req, res) => {
-  const a = db.prepare('SELECT a.id, a.note, a.pay_note, u.level FROM appointments a LEFT JOIN users u ON u.id=a.staff_id WHERE a.id=?').get(int(req.params.id));
+  const a = db.prepare('SELECT a.id, a.note, a.pay_note, a.customer_id, u.level FROM appointments a LEFT JOIN users u ON u.id=a.staff_id WHERE a.id=?').get(int(req.params.id));
   if (!a) return res.json({ items: [] });
   const services = db.prepare('SELECT id, name, price, active, grp FROM services').all();
-  res.json({ ...require('./bookmoney').guessItems(a.note, a.level, services), pay: ['Tiền mặt', 'Chuyển khoản'].includes(a.pay_note) ? a.pay_note : null, unpaid: a.pay_note === 'Chưa thanh toán', note: a.note });
+  const payFor = require('./debts').payForHints(a.id);
+  const g = payFor.flag && payFor.debts.length ? { items: [] } : require('./bookmoney').guessItems(a.note, a.level, services);
+  res.json({ ...g, pay_for: payFor.flag, debts: payFor.debts, pay: ['Tiền mặt', 'Chuyển khoản'].includes(a.pay_note) ? a.pay_note : null, unpaid: a.pay_note === 'Chưa thanh toán', note: a.note });
 });
 app.post('/api/appointments/:id/group/link', (req, res) => res.json({ linked: famgroup.linkAll(int(req.params.id), req.user), group: famgroup.group(int(req.params.id), req.user) }));
 app.post('/api/appointments/:id/group/split', OWNER, (req, res) => {
@@ -1016,6 +1020,7 @@ app.get('/api/reminders', (req, res) => {
   r.warranty = require('./warranty').active(today(), null, true).sort((a, b) => a.until.localeCompare(b.until));
   if (req.user.role === 'staff') r.warranty = r.warranty.filter((v) => v.main_staff_id === req.user.id);
   if (req.user.role === 'owner') r.warranty_jobs = require('./warranty').jobs(today().slice(0, 8) + '01', today());
+  if (req.user.role === 'owner') { r.supplier_due = require('./purchase').dueSoon(3); r.counts.supplier_due = r.supplier_due.length; r.purchase_drafts = require('./purchase').drafts(); r.counts.purchase_drafts = r.purchase_drafts.length; }
   res.json(r);
 });
 // Khách phụ trách theo thợ: nhân viên chỉ xem dòng của mình, không có số tiền

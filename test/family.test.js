@@ -664,7 +664,13 @@ test('giá cốt: chữ công thức chưa khớp hàng kho → đầu tính thi
   let H = F.headCost(d, d, 0.25);
   let row = H.rows.find((x) => x.id === v.id);
   assert.equal(row.source, 'Công thức (thiếu)');
-  assert.equal(row.cost, 50000);
+  assert.equal(row.cost, 225000); // tính thiếu (50k) < 30% giá dịch vụ → lấy 30% để không lãi ảo (Vinh 28/12)
+  // kho tự trừ theo công thức KHÔNG được thay giá cốt đầu thiếu trong lãi lỗ (lỗ hổng lãi ảo)
+  db.prepare("INSERT INTO stock_moves(material_id,date,kind,qty,unit_cost,visit_id,note) VALUES (?,?,'use',-0.5,100000,?,'Tự trừ theo công thức')").run(mid, d, v.id);
+  const R = F.report(d.slice(0, 7));
+  assert.equal(R.cogs.est['Hóa chất (công thức thiếu – tối thiểu % ước)'], Math.max(50000, Math.round(900000 * R.rates['Hóa chất'])), JSON.stringify(R.cogs));
+  assert.equal(R.cogs.use, 0);
+  db.prepare("DELETE FROM stock_moves WHERE visit_id=? AND note='Tự trừ theo công thức'").run(v.id);
   const it = H.issues.find((x) => x.kind === 'unknown' && /xxlamau/.test(x.label));
   assert.ok(it && it.heads >= 1, JSON.stringify(H.issues));
   assert.equal((await o.post('/finance/formula-key', { material_id: m2, key: 'xxlamau' })).status, 200);
@@ -1528,4 +1534,21 @@ test('Khách nghi trùng: tên sai 1 chữ hiện cặp, gộp xong lần đồn
   const p1 = ins('KHDUP6', 'A Quân lợn +tt'), p2 = ins('KHDUP7', 'a quân lợn ca bill lân trc');
   assert.ok(has(p1, p2)); assert.ok(has(good, p2));
   db.prepare("UPDATE visits SET status='deleted' WHERE id=?").run(v);
+});
+
+test('Sửa đầu phiếu nhập: thêm NCC + số phiếu + CK cả phiếu → giá vốn từng dòng + giá cốt lượt dùng chia lại', async () => {
+  const o = client(); assert.equal((await o.post('/login', { username: 'vinh', password: 'moi-vinh' })).status, 200);
+  const r = await o.post('/purchases', { date: '2026-09-05', paid: 0, lines: [{ new: { name: 'Màu sửa phiếu 8P', kind: 'service', unit: 'Tuýp' }, qty: 10, price: 135000 }] });
+  assert.equal(r.status, 200); assert.equal(r.data.total, 1350000);
+  const mid = r.data.lines[0].material_id;
+  const c = db.prepare('SELECT id FROM customers WHERE deleted=0 ORDER BY id').get().id;
+  const vid = db.prepare("INSERT INTO visits(code,customer_id,date,time,subtotal,surcharge,discount,total,card_paid,cash_paid,payment_method,status,cost) VALUES ('FXP1',?,'2026-09-06','10:00',900000,0,0,900000,0,900000,'Tiền mặt','done',135000)").run(c).lastInsertRowid;
+  db.prepare("INSERT INTO stock_moves(material_id,date,kind,qty,unit_cost,visit_id) VALUES (?,'2026-09-06','use',-1,135000,?)").run(mid, vid);
+  const x = await o.post(`/purchases/${r.data.id}/edit`, { supplier: 'Mỹ phẩm 003', ref_no: 'BH-SUA1', discount: '135.000' });
+  assert.equal(x.status, 200, JSON.stringify(x.data));
+  assert.equal(x.data.total, 1215000); assert.equal(x.data.owe, 1215000); assert.equal(x.data.supplier, 'Mỹ phẩm 003');
+  assert.equal(Math.round(x.data.lines[0].unit_cost), 121500);
+  assert.equal(db.prepare('SELECT cost FROM visits WHERE id=?').get(vid).cost, 121500);
+  assert.equal((await o.post(`/purchases/${r.data.id}/pay`, { amount: 1215000, date: '2026-09-07' })).data.status, 'paid');
+  assert.equal((await o.post(`/purchases/${r.data.id}/edit`, { discount: 200000 })).status, 400, 'đã trả nhiều hơn tổng mới');
 });

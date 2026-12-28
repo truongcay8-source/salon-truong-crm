@@ -79,6 +79,7 @@ function settle(visitId, opts, user) {
       if (!getSettings().payment_methods.split(',').map((s) => s.trim()).includes(method)) throw bad('Chọn hình thức khách trả (TM / CK / Thẻ)');
       db.prepare("INSERT INTO debt_payments(visit_id,date,amount,method,kind,note,created_by) VALUES (?,?,?,?,'pay',?,?)").run(v.id, today, amt, method, note, user.id);
     }
+    if (!opts.waive) db.prepare('UPDATE visits SET group_pay=0 WHERE id=?').run(v.id);
     const after = left(db.prepare('SELECT * FROM visits WHERE id=?').get(v.id));
     if (after <= 0) {
       const lastPay = db.prepare("SELECT method FROM debt_payments WHERE visit_id=? AND kind='pay' ORDER BY id DESC LIMIT 1").get(v.id);
@@ -89,6 +90,30 @@ function settle(visitId, opts, user) {
     audit(user.id, opts.waive ? 'debt_waive' : 'debt_paid', 'visit', v.id, { amount: amt, method, left: after, from_pink: pinkNow || undefined, note });
     return { ok: true, amount: amt, left: after, waived: !!opts.waive };
   })();
+}
+
+// Vinh 26/12: ô sổ ghi "tt cắt", "tt hoá đơn", "trả nợ"… = khách TRẢ TIỀN cho hóa đơn đã có, không phải làm dịch vụ mới.
+// Thu ngân bấm Thanh toán ở ô đó mà lập hóa đơn mới → thu 2 lần, khách vẫn còn nợ hóa đơn cũ. Tìm hóa đơn cần thu thay vào đó.
+const PAYFOR = /(^|[^a-z0-9])(tt|t\.t|thanh toan|tra no|tra tien|tra ho|tt no|thu no)([^a-z0-9]|$)/;
+const HONOR = /^(c|chi|a|anh|e|em|b|ba|ban|o|co|chu|bac|me|bo|con|chau|vo|vk|ck|chong|tt|cua|cho)$/;
+function payForHints(apptId) {
+  const { fold } = require('./bookmoney');
+  const a = db.prepare('SELECT id, note, customer_id, date FROM appointments WHERE id=?').get(apptId);
+  if (!a) return { flag: false, debts: [] };
+  const note = fold(a.note || '');
+  const flag = PAYFOR.test(note);
+  if (!flag) return { flag: false, debts: [] };
+  const rows = db.prepare(`SELECT v.id, v.code, v.date, v.customer_id, v.group_pay, v.debt debt_total, ${LEFT_SQL} debt_left, c.name, c.family_id
+    FROM visits v JOIN customers c ON c.id=v.customer_id WHERE v.status='done' AND v.debt>0 AND v.debt_paid_at IS NULL`).all().filter((v) => v.debt_left > 0);
+  const me = a.customer_id ? db.prepare('SELECT id, family_id, name FROM customers WHERE id=?').get(a.customer_id) : null;
+  const words = (s) => { const w = fold(s).replace(/\(.*?\)/g, ' ').split(/[^a-z0-9]+/).filter(Boolean); while (w.length > 2 && HONOR.test(w[0])) w.shift(); return w; }; // bỏ chữ xưng hô ĐẦU tên (c, a, chị…), giữ "Duy Anh"
+  const noteW = ' ' + note.split(/[^a-z0-9]+/).filter(Boolean).join(' ') + ' ';
+  const out = rows.filter((v) => {
+    if (me && (v.customer_id === me.id || (me.family_id && v.family_id === me.family_id))) return true;
+    const w = words(v.name);
+    return w.length >= 2 && noteW.includes(' ' + w.join(' ') + ' '); // tên người kia có trong ô sổ (vd "c Lan b Khánh Linh tt cắt")
+  }).map((v) => ({ id: v.id, code: v.code, date: v.date, name: v.name, left: v.debt_left, paid: v.debt_total - v.debt_left, pending: !!(v.group_pay && v.date === a.date) }));
+  return { flag, debts: out.slice(0, 6) };
 }
 
 // Khách nợ nhiều hóa đơn: trả 1 lần, app tự trừ hóa đơn CŨ NHẤT trước
@@ -183,4 +208,4 @@ function deletePayment(id, user) {
   })();
 }
 
-module.exports = { editPayment, deletePayment, settle, settleCustomer, openDebts, left, paid, history, isPink, LEFT_SQL, HttpError };
+module.exports = { payForHints, editPayment, deletePayment, settle, settleCustomer, openDebts, left, paid, history, isPink, LEFT_SQL, HttpError };
