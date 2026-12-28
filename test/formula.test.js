@@ -78,3 +78,11 @@ test('số màu trùng tuýp Conscious trong kho → trừ Conscious, còn lại
   // "tam" không bị hiểu là TA
   assert.ok(!parseFormula('tam 10ml', N).lines.some((l) => l.material_id === 12));
 });
+
+test('tuýp Conscious nhập SAU ngày làm thì không trừ Conscious (lúc đó dùng hãng khác)', () => {
+  const N = [...M, { id: 13, name: 'Thuốc nhuộm tóc Conscious 10P – 80gr', kind: 'service', size: 80, size_unit: 'g', first_in: '2026-12-25' },
+    { id: 12, name: 'Thuốc nhuộm tóc Conscious TA – 80gr', kind: 'service', size: 80, size_unit: 'g', first_in: '2026-11-13' }];
+  const ids = (d) => parseFormula('10p 30ml ta 3ml', N, { date: d }).lines.map((l) => l.material_id).sort();
+  assert.deepEqual(ids('2026-11-30'), [1, 12]);
+  assert.deepEqual(ids('2026-12-26'), [12, 13]);
+});

@@ -14,7 +14,7 @@ const { parseFormula } = require('../public/formula.js');
 function headCost(from, to, rate) {
   const stock = require('./stock');
   try { stock.syncFormulaUse(true); } catch (e) { console.error('Tự trừ kho theo công thức lỗi:', e.message); }
-  const mats = db.prepare('SELECT id, code, name, kind, size, size_unit, formula_keys, formula_default, active FROM materials').all();
+  const mats = db.prepare('SELECT id, code, name, kind, size, size_unit, formula_keys, formula_default, active, (SELECT MIN(date) FROM stock_moves WHERE material_id=materials.id AND qty>0) first_in FROM materials').all();
   const byId = new Map(mats.map((m) => [m.id, m]));
   const cache = new Map();
   const ac = (id) => { if (!cache.has(id)) cache.set(id, stock.avgCost(id)); return cache.get(id); };
@@ -39,7 +39,7 @@ function headCost(from, to, rate) {
     const late = v.formula_at && v.formula_at >= v.date && v.formula_at <= L.addDays(v.date, 10);
     const text = v.formula || (late ? v.cformula : null);
     if (text) {
-      const p = parseFormula(text, mats);
+      const p = parseFormula(text, mats, { date: v.date });
       r.lines = p.lines.map((l) => { const m = byId.get(l.material_id); return { name: l.name, amt: l.amt, unit: l.unit, cost: Math.round((m && m.size ? l.amt / m.size : l.amt) * ac(l.material_id)) }; });
       r.unknown = p.unknown;
       // Vinh 23/12: chữ trong công thức chưa khớp hàng kho / hàng chưa có dung tích / chưa có giá nhập → đầu đó tính THIẾU
