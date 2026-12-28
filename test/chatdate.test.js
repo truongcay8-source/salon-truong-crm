@@ -23,3 +23,9 @@ test('ngày sắp tới giữ nguyên', () => {
   const d = parseBooking('anh Long 29/12 10h30 cắt trường', { ...ctx });
   assert.equal(d.date, '2026-12-29');
 });
+test('"mai 29/11" khi hôm nay 28/12 → lấy theo chữ mai (29/12), báo lệch', () => {
+  const d = parseBooking('mai 29/11 10h30 long gà cắt tóc trường', { ...ctx });
+  assert.equal(d.date, '2026-12-29');
+  assert.equal(d.date_conflict, '29/11');
+  assert.ok(!d.date_past);
+});

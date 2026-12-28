@@ -124,6 +124,10 @@ function parseBooking(text, ctx) {
       else { date = cand; out.date_past = true; }
     }
   }
+  // Chữ "mai / mốt / hôm nay" mà tin lại ghi ngày số khác (vd 28/12 nhắn "mai 29/11") → theo chữ, báo để kiểm tra
+  const rel = /\b(ngay mot|ngay kia|mot)\b/.test(fDate) ? addD(2) : /\b(ngay mai|mai|tomorrow)\b/.test(fDate) ? addD(1)
+    : /\b(hom nay|chieu nay|toi nay|sang nay)\b/.test(fDate) ? t0 : null;
+  if (date && rel && date !== rel && !dm[3]) { out.date_conflict = `${pad(dm[1])}/${pad(dm[2])}`; date = rel; delete out.date_past; }
   if (!date) {
     if (/\b(ngay mot|ngay kia|mot)\b/.test(fDate)) date = addD(2);
     else if (/\b(ngay mai|mai|tomorrow)\b/.test(fDate)) date = addD(1);
@@ -191,7 +195,7 @@ function msgRows(where, params, limit) {
       // Thẻ gợi ý lịch chưa tạo: báo trước nếu thợ đã có khách chồng giờ
       if (m.draft && !m.appointment_id && m.draft.staff_id && m.draft.date && m.draft.time) {
         const c = apptClash.clashes({ staff_id: m.draft.staff_id, date: m.draft.date, time: m.draft.time, duration: 60 });
-        if (c.length) m.draft.clash = c.map((o) => `${o.time} ${o.name || 'khách'}`);
+        m.draft.clash = c.map((o) => `${o.time} ${o.name || 'khách'}`);
       }
       return m;
     });
@@ -313,7 +317,7 @@ function mount(app, { MGR, OWNER }) {
     db.prepare('INSERT INTO chat_reads(user_id,last_id) VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET last_id=MAX(last_id, excluded.last_id)').run(req.user.id, id);
     // Chế độ tự tạo lịch: chỉ khi đủ tên khách + ngày nói rõ + giờ, và thợ không bị trùng giờ
     let auto = null;
-    if (draft && getSettings().chat_auto === '1' && (draft.customer_id || draft.name) && draft.time && !draft.date_guess && !draft.date_past) {
+    if (draft && getSettings().chat_auto === '1' && (draft.customer_id || draft.name) && draft.time && !draft.date_guess && !draft.date_past && !draft.date_conflict) {
       const clash = draft.staff_id && apptClash.clashes({ staff_id: draft.staff_id, date: draft.date, time: draft.time, duration: 60 }).length;
       if (!clash) {
         const aid = db.prepare(`INSERT INTO appointments(customer_id,guest_name,guest_phone,staff_id,date,time,duration,service,status,note,created_by)
