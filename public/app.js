@@ -391,11 +391,14 @@ function chatDraftCard(m) {
   if (m.appointment_id) return `<div class="chat-card ok">✅ Đã tạo lịch <a href="#appointments?date=${m.appt_date}">${dmy(m.appt_date)} ${esc(m.appt_time || '')}</a>${m.linked_by_name ? ' · ' + esc(m.linked_by_name) : ''}${m.appt_status && m.appt_status !== 'booked' ? ` · ${APPT[m.appt_status] ? APPT[m.appt_status][0] : ''}` : ''}</div>`;
   const d = m.draft; if (!d) return '';
   const f = (l, v, warn) => `<span class="cf ${v ? '' : 'miss'}">${l}: <b>${v || 'chưa rõ'}</b>${warn ? ` <span class="badge warn">${warn}</span>` : ''}</span>`;
-  return `<div class="chat-card"><div class="small"><b>📅 Tạo lịch hẹn từ tin này?</b></div><div class="cf-wrap">
+  return `<div class="chat-card"><div class="small"><b>📅 Gợi ý lịch hẹn – CHƯA tạo.</b> <span class="muted">Kiểm tra rồi bấm ✓ Tạo lịch.</span></div><div class="cf-wrap">
     ${f('Khách', d.name ? esc(d.name) + (d.customer_id ? ' <span class="badge ok">khách cũ</span>' : ' <span class="badge">khách mới</span>') : '', d.name_from_prev ? 'lấy từ tin trước' : '')}
-    ${d.phone ? f('SĐT', esc(d.phone)) : ''}${f('Ngày', d.date ? dmy(d.date) : '', d.date_guess ? 'đoán hôm nay' : '')}${f('Giờ', esc(d.time || ''))}
+    ${d.phone ? f('SĐT', esc(d.phone)) : ''}${f('Ngày', d.date ? dmy(d.date) : '', d.date_guess ? 'đoán hôm nay' : d.date_past ? 'ngày đã qua – gõ nhầm tháng?' : d.date_conflict ? `tin ghi ${esc(d.date_conflict)}, lấy theo chữ “mai/mốt”` : '')}${f('Giờ', esc(d.time || ''))}
     ${f('Dịch vụ', esc(d.service || ''))}${f('Thợ', d.staff_id ? esc(staffName(d.staff_id)) : '', d.staff_from_profile ? 'thợ phụ trách' : d.staff_from_sender ? 'người nhắn' : '')}</div>
-    <div class="row" style="margin-top:6px"><button class="btn sm primary" data-mk="${m.id}" ${d.name || d.customer_id ? '' : 'disabled title="Chưa rõ tên khách, bấm Sửa"'}>✓ Tạo lịch</button><button class="btn sm" data-ed="${m.id}">Sửa rồi tạo</button><button class="btn sm" data-dm="${m.id}">Không phải lịch</button></div></div>`;
+    ${d.clash && d.clash.length ? `<div class="small" style="color:var(--bad);margin-top:4px"><b>⚠ Trùng giờ:</b> ${esc(staffName(d.staff_id))} đã có khách ${d.clash.map(esc).join(', ')}. Bấm Sửa để đổi giờ/thợ.</div>`
+      : d.clash && !d.date_past ? `<div class="small" style="color:var(--ok);margin-top:4px">✓ ${esc(staffName(d.staff_id))} còn trống giờ này</div>` : ''}
+    ${d.date_past ? '<div class="small" style="color:var(--bad);margin-top:4px">Ngày này đã qua → bấm <b>Sửa rồi tạo</b> để chọn ngày đúng.</div>' : !(d.name || d.customer_id) ? '<div class="small" style="color:var(--bad);margin-top:4px">App chưa nhận ra tên khách (gõ kèm “anh/chị/em” trước tên) → bấm <b>Sửa rồi tạo</b>.</div>' : ''}
+    <div class="row" style="margin-top:6px"><button class="btn sm primary" data-mk="${m.id}" ${d.date_past ? 'disabled title="Ngày đã qua, bấm Sửa để chọn ngày đúng"' : d.name || d.customer_id ? '' : 'disabled title="Chưa rõ tên khách, bấm Sửa"'}>✓ Tạo lịch</button><button class="btn sm" data-ed="${m.id}">Sửa rồi tạo</button><button class="btn sm" data-dm="${m.id}">Không phải lịch</button></div></div>`;
 }
 // ---------- Tìm kiếm nhanh ----------
 document.addEventListener('keydown', (e) => {
@@ -628,6 +631,7 @@ function apptListCompact(rows, showDate) {
   return rows.map((a) => `<div class="list-item"><div class="time-pill">${esc(a.time)}${showDate ? `<div class="small muted">${dmy(a.date).slice(0, 5)}</div>` : ''}</div>
     <div class="appt-main"><div class="appt-head"><span class="t">${a.customer_id ? `<a href="#customer?id=${a.customer_id}">${esc(a.name)}</a>` : esc(a.name) + ' <span class="badge">khách mới</span>'}</span><span class="badge ${APPT[a.status][1]}">${APPT[a.status][0]}</span></div>
       <div class="small muted">${esc(a.visit_services || a.service || '')}${a.staff_name ? ' · ' + esc(a.staff_name) : ''}${a.assistant_id ? ' + phụ ' + esc(staffName(a.assistant_id)) : ''}${a.phone ? ' · ' + telLinks(a.phone) : ''}${a.taken_by_name ? ` · <span title="Người nhận lịch">📝 ${esc(a.taken_by_name)}</span>` : ''}</div>
+      ${a.overlap ? `<div class="small" style="color:var(--bad)"><b>⚠ Trùng giờ</b> với ${esc(a.overlap.join(', '))}</div>` : ''}
       ${a.visit_id ? `<div class="small">${a.pay_note === 'Chưa thanh toán' ? '<span class="badge bad">Khách chưa trả</span>' : '<span class="badge ok">✓ Đã thanh toán</span>'} <a href="#" data-rcpt="${a.visit_id}">${esc(a.visit_code || 'Hóa đơn')}</a></div>` : ''}
       ${noteShort(a) ? `<div class="small muted appt-note" title="Bấm để xem đủ" onclick="this.classList.toggle('open')">📒 ${esc(noteShort(a))}</div>` : ''}
       ${a.cancel_reason && ['cancelled', 'noshow'].includes(a.status) ? `<div class="small" style="color:var(--bad)">Lý do: ${esc(a.cancel_reason)}</div>` : ''}
@@ -1169,7 +1173,7 @@ function scheduleGrid(sc) {
       const vs = sc.visits.filter((v) => v.main_staff_id === c.id && slot(toMin(v.time)) === t);
       const hs = helps.filter((h) => h.staff_id === c.id && slot(toMin(h.time)) === t);
       const off = c.id && offOf(c.id, t);
-      const inner = ap.map((a) => `<div class="ev ${a.status}" data-ap="${a.id}"><b>${esc(a.time)}</b> ${esc(a.name)}${a.grp ? ` <span title="Đi cùng người nhà: ${a.grp} người">👨‍👩‍👧</span>` : ''}${a.visit_services || a.service ? `<div class="small">${esc(a.visit_services || a.service)}</div>` : ''}${evMoney(a)}</div>`).join('')
+      const inner = ap.map((a) => `<div class="ev ${a.status}${a.overlap ? ' clash' : ''}" data-ap="${a.id}"${a.overlap ? ` title="Trùng giờ với: ${esc(a.overlap.join(', '))}"` : ''}>${a.overlap ? '<span class="badge bad">⚠ trùng giờ</span> ' : ''}<b>${esc(a.time)}</b> ${esc(a.name)}${a.grp ? ` <span title="Đi cùng người nhà: ${a.grp} người">👨‍👩‍👧</span>` : ''}${a.visit_services || a.service ? `<div class="small">${esc(a.visit_services || a.service)}</div>` : ''}${evMoney(a)}</div>`).join('')
         + vs.map((v) => `<div class="ev done" data-vv="${v.customer_id}"><b>✓ ${esc(v.time || '')}</b> ${esc(v.customer_name)}<div class="small">${esc(v.services || '')}</div>${v.total != null ? `<div class="small"><b>${money(v.total)}</b></div>` : ''}</div>`).join('')
         + hs.map((h) => `<div class="ev help" data-vv="${h.customer_id}" title="Dòng dịch vụ trong phiếu của ${esc(staffName(h.main_staff_id))} – tiền tính ở phiếu đó"><b>↪ ${esc(h.time || '')}</b> ${esc(h.customer_name)}<div class="small">${esc(h.lines.join(' + '))}</div><div class="small muted">phiếu của ${esc(staffName(h.main_staff_id))}</div></div>`).join('');
       return `<td class="${off ? 'offc' : ''} ${c.id === S.me.id ? 'me' : ''}" data-slot="${fromMin(t)}|${c.id}">${inner || (off ? '<span class="small">Nghỉ</span>' : '')}</td>`;

@@ -1,6 +1,7 @@
 'use strict';
 // Chat nội bộ + đọc tin nhắn đặt lịch ("chị Lan 0912345678 mai 9h nhuộm với Dương") → gợi ý lịch hẹn, bấm 1 lần để tạo
 const { db, audit, getSettings } = require('./db');
+const apptClash = require('./apptclash');
 const L = require('./logic');
 const { HttpError, bad, int, str, today } = L;
 
@@ -115,8 +116,18 @@ function parseBooking(text, ctx) {
   if (dm) {
     let y = dm[3] ? Number(dm[3].length === 2 ? '20' + dm[3] : dm[3]) : d0.getUTCFullYear();
     const cand = `${y}-${pad(dm[2])}-${pad(dm[1])}`;
-    if (L.isDate(cand)) date = !dm[3] && cand < t0 ? `${y + 1}-${pad(dm[2])}-${pad(dm[1])}` : cand;
+    // Ngày không ghi năm mà đã qua: qua lâu (>60 ngày, vd tháng 12 nhắn "5/1") → năm sau;
+    // vừa qua ít ngày (vd 28/12 nhắn "29/11") → nhiều khả năng gõ nhầm tháng, KHÔNG tự đẩy sang năm sau, hỏi lại
+    if (L.isDate(cand)) {
+      if (dm[3] || cand >= t0) date = cand;
+      else if (cand < L.addDays(t0, -60)) date = `${y + 1}-${pad(dm[2])}-${pad(dm[1])}`;
+      else { date = cand; out.date_past = true; }
+    }
   }
+  // Chữ "mai / mốt / hôm nay" mà tin lại ghi ngày số khác (vd 28/12 nhắn "mai 29/11") → theo chữ, báo để kiểm tra
+  const rel = /\b(ngay mot|ngay kia|mot)\b/.test(fDate) ? addD(2) : /\b(ngay mai|mai|tomorrow)\b/.test(fDate) ? addD(1)
+    : /\b(hom nay|chieu nay|toi nay|sang nay)\b/.test(fDate) ? t0 : null;
+  if (date && rel && date !== rel && !dm[3]) { out.date_conflict = `${pad(dm[1])}/${pad(dm[2])}`; date = rel; delete out.date_past; }
   if (!date) {
     if (/\b(ngay mot|ngay kia|mot)\b/.test(fDate)) date = addD(2);
     else if (/\b(ngay mai|mai|tomorrow)\b/.test(fDate)) date = addD(1);
@@ -170,7 +181,7 @@ function parseBooking(text, ctx) {
   const hint = /\b(hen|dat lich|dat|book|lich|qua lam|toi lam|den lam)\b/.test(fNoPhone);
   if (!out.time || !(out.date || hint) || !(out.name || out.phone || out.service || out.customer_id)) return null;
   if (!out.date) { out.date = t0; out.date_guess = true; }
-  if (out.date < t0) return null;
+  if (out.date < t0 && !out.date_past) return null;
   return out;
 }
 
@@ -179,7 +190,15 @@ function msgRows(where, params, limit) {
     FROM chat_messages m JOIN users u ON u.id=m.user_id LEFT JOIN users lb ON lb.id=m.linked_by LEFT JOIN appointments a ON a.id=m.appointment_id
     WHERE m.deleted=0 AND ${where} ORDER BY m.id DESC LIMIT ?`).all(...params, limit).reverse()
     .map((m) => ({ ...m, draft: m.draft ? JSON.parse(m.draft) : null, action: m.action ? JSON.parse(m.action) : null, action_done: m.action_done ? JSON.parse(m.action_done) : null,
-      mentions: m.mentions ? m.mentions.split(',').map(Number) : [] }));
+      mentions: m.mentions ? m.mentions.split(',').map(Number) : [] }))
+    .map((m) => {
+      // Thẻ gợi ý lịch chưa tạo: báo trước nếu thợ đã có khách chồng giờ
+      if (m.draft && !m.appointment_id && m.draft.staff_id && m.draft.date && m.draft.time) {
+        const c = apptClash.clashes({ staff_id: m.draft.staff_id, date: m.draft.date, time: m.draft.time, duration: 60 });
+        m.draft.clash = c.map((o) => `${o.time} ${o.name || 'khách'}`);
+      }
+      return m;
+    });
 }
 function ctxNow() {
   const since = L.addDays(today(), -180);
@@ -298,8 +317,8 @@ function mount(app, { MGR, OWNER }) {
     db.prepare('INSERT INTO chat_reads(user_id,last_id) VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET last_id=MAX(last_id, excluded.last_id)').run(req.user.id, id);
     // Chế độ tự tạo lịch: chỉ khi đủ tên khách + ngày nói rõ + giờ, và thợ không bị trùng giờ
     let auto = null;
-    if (draft && getSettings().chat_auto === '1' && (draft.customer_id || draft.name) && draft.time && !draft.date_guess) {
-      const clash = draft.staff_id && db.prepare("SELECT 1 FROM appointments WHERE staff_id=? AND date=? AND time=? AND status IN ('booked','arrived')").get(draft.staff_id, draft.date, draft.time);
+    if (draft && getSettings().chat_auto === '1' && (draft.customer_id || draft.name) && draft.time && !draft.date_guess && !draft.date_past && !draft.date_conflict) {
+      const clash = draft.staff_id && apptClash.clashes({ staff_id: draft.staff_id, date: draft.date, time: draft.time, duration: 60 }).length;
       if (!clash) {
         const aid = db.prepare(`INSERT INTO appointments(customer_id,guest_name,guest_phone,staff_id,date,time,duration,service,status,note,created_by)
           VALUES (?,?,?,?,?,?,60,?,'booked',?,?)`).run(draft.customer_id || null, draft.customer_id ? null : draft.name, draft.customer_id ? null : draft.phone || null,

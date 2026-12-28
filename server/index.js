@@ -541,8 +541,10 @@ app.get('/api/appointments', (req, res) => {
     LEFT JOIN visits v ON v.id=a.visit_id AND v.status='done'
     WHERE a.date BETWEEN ? AND ?${extra} ORDER BY a.date, a.time`).all(...params);
   if (!req.query.staff_id) require('./famgroup').tag(rows);
+  apptClash.tag(rows);
   res.json(rows.map(({ v_main, v_asst, ...a }) => (u.role !== 'owner' && v_main !== u.id && v_asst !== u.id ? { ...a, visit_total: null } : a)));
 });
+const apptClash = require('./apptclash');
 function offWarning(a) {
   const o = staffMod.offAt(a.staff_id, a.date, a.time, a.duration);
   if (!o) return null;
@@ -570,8 +572,8 @@ app.post('/api/appointments', (req, res) => {
   a.taken_by = a.taken_by || req.user.id;
   a.manual_edit = 1;
   if (a.staff_id) {
-    const clash = db.prepare("SELECT time FROM appointments WHERE staff_id=? AND date=? AND time=? AND status IN ('booked','arrived')").get(a.staff_id, a.date, a.time);
-    if (clash && !req.body.force) return res.status(409).json({ error: 'Thợ này đã có lịch lúc ' + a.time + '. Vẫn đặt?', clash: true });
+    const clash = ['booked', 'arrived'].includes(a.status) ? apptClash.clashes(a) : [];
+    if (clash.length && !req.body.force) return res.status(409).json({ error: apptClash.message(a, clash), clash: true });
     const w = offWarning(a); if (w && !req.body.force) return res.status(409).json({ error: w, clash: true });
   }
   const cols = Object.keys(a);
@@ -584,7 +586,9 @@ app.put('/api/appointments/:id', (req, res) => {
   if (!db.prepare('SELECT 1 FROM appointments WHERE id=?').get(id)) throw new HttpError(404, 'Không tìm thấy lịch hẹn');
   const a = apptInput(req.body);
   const old = db.prepare('SELECT * FROM appointments WHERE id=?').get(id);
-  if (a.staff_id && ['booked', 'arrived'].includes(a.status) && (a.staff_id !== old.staff_id || a.date !== old.date || a.time !== old.time)) {
+  if (a.staff_id && ['booked', 'arrived'].includes(a.status) && (a.staff_id !== old.staff_id || a.date !== old.date || a.time !== old.time || a.duration !== old.duration || !['booked', 'arrived'].includes(old.status))) {
+    const clash = apptClash.clashes(a, id);
+    if (clash.length && !req.body.force) return res.status(409).json({ error: apptClash.message(a, clash), clash: true });
     const w = offWarning(a); if (w && !req.body.force) return res.status(409).json({ error: w, clash: true });
   }
   if (['cancelled', 'noshow'].includes(a.status) && !['cancelled', 'noshow'].includes(old.status)) {

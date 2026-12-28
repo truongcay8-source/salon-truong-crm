@@ -72,6 +72,17 @@ test('luồng chính và phân quyền', async () => {
   r = await thu.post('/appointments', { customer_id: ids.lan, staff_id: staff['Dương'], date: tomorrow, time: '10:00', service: 'Nhuộm' });
   assert.equal(r.status, 200);
   assert.equal((await thu.post('/appointments', { guest_name: 'Khách lạ', staff_id: staff['Dương'], date: tomorrow, time: '10:00' })).status, 409);
+  // Chồng giờ (10:30 nằm trong 10:00–11:00 của Lan) cũng hỏi lại, ghi rõ khách đã có
+  r = await thu.post('/appointments', { guest_name: 'Khách chồng giờ', staff_id: staff['Dương'], date: tomorrow, time: '10:30' });
+  assert.equal(r.status, 409); assert.match(r.data.error, /TRÙNG GIỜ/); assert.match(r.data.error, /10:00/);
+  // Không chồng (11:00 bắt đầu khi lịch 10:00 kết thúc) → đặt được; sửa lịch sang giờ trùng cũng hỏi lại
+  r = await thu.post('/appointments', { guest_name: 'Khách sau', staff_id: staff['Dương'], date: tomorrow, time: '11:00' });
+  assert.equal(r.status, 200);
+  const later = r.data.id;
+  assert.equal((await thu.put('/appointments/' + later, { guest_name: 'Khách sau', staff_id: staff['Dương'], date: tomorrow, time: '10:15' })).status, 409);
+  assert.equal((await thu.put('/appointments/' + later, { guest_name: 'Khách sau', staff_id: staff['Dương'], date: tomorrow, time: '10:15', force: true })).status, 200, 'xen kẽ vẫn đặt được khi xác nhận');
+  assert.ok((await thu.get(`/appointments?from=${tomorrow}`)).data.find((x) => x.id === later).overlap, 'lịch đánh dấu trùng giờ');
+  db.prepare('DELETE FROM appointments WHERE id=?').run(later);
 
   // Bán thẻ: nhân viên bán, HH 5% cho chính mình
   const types = (await thu.get('/card-types')).data;
