@@ -461,6 +461,7 @@ function mount(app, { MGR, OWNER }) {
     for (const a of appts) if (a.visit_id && byId.has(a.visit_id)) { a.visit_total = byId.get(a.visit_id).total; a.visit_services = byId.get(a.visit_id).services; }
     const free = visits.filter((v) => !linked.has(v.id));
     require('./famgroup').tag(appts);
+    require('./apptclash').tag(appts);
     // Dòng dịch vụ do người khác làm / phụ trong phiếu của thợ chính → hiện ở cột người đó (không tiền) để ai cũng thấy việc của mình
     const helps = new Map();
     for (const i of db.prepare(`SELECT vi.name, vi.staff_id, vi.assistant_id, v.id visit_id, v.time, v.main_staff_id, v.customer_id, c.name customer_name
