@@ -236,7 +236,7 @@ app.post('/api/users/:id/reset-password', OWNER, (req, res) => {
 const publicSettings = () => { const s = { ...getSettings() }; delete s.anthropic_api_key; return s; };
 app.get('/api/settings', MGR, (req, res) => res.json(publicSettings()));
 app.put('/api/settings', OWNER, (req, res) => {
-  const allowed = ['salon_name', 'salon_address', 'salon_phone', 'bank_info', 'receipt_footer', 'return_days', 'birthday_days', 'card_expiry_days', 'card_low_balance', 'assistant_rate', 'assistant_rate_chem', 'card_new_rate', 'card_renewal_rate', 'payment_methods', 'surcharge_salon_rate', 'book_money_until', 'qr_bank', 'qr_account', 'qr_name', 'warranty_fee', 'warranty_asst_pct', 'warranty_staff_pct'];
+  const allowed = ['salon_name', 'salon_address', 'salon_phone', 'bank_info', 'receipt_footer', 'return_days', 'birthday_days', 'card_expiry_days', 'card_low_balance', 'assistant_rate', 'assistant_rate_chem', 'card_new_rate', 'card_renewal_rate', 'payment_methods', 'surcharge_salon_rate', 'book_money_until', 'qr_bank', 'qr_account', 'qr_name', 'warranty_fee', 'warranty_asst_pct', 'warranty_staff_pct', 'retail_markup'];
   const up = db.prepare('UPDATE settings SET value=? WHERE key=?');
   for (const k of allowed) if (req.body[k] != null) up.run(String(req.body[k]).trim(), k);
   audit(req.user.id, 'update_settings', 'settings', null, req.body);
@@ -1020,6 +1020,7 @@ app.get('/api/reminders', (req, res) => {
   r.warranty = require('./warranty').active(today(), null, true).sort((a, b) => a.until.localeCompare(b.until));
   if (req.user.role === 'staff') r.warranty = r.warranty.filter((v) => v.main_staff_id === req.user.id);
   if (req.user.role === 'owner') r.warranty_jobs = require('./warranty').jobs(today().slice(0, 8) + '01', today());
+  if (req.user.role === 'owner') { r.supplier_due = require('./purchase').dueSoon(3); r.counts.supplier_due = r.supplier_due.length; }
   res.json(r);
 });
 // Khách phụ trách theo thợ: nhân viên chỉ xem dòng của mình, không có số tiền

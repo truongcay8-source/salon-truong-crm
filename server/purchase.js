@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS purchase_pays (
 const has = (t, c) => db.prepare(`PRAGMA table_info(${t})`).all().some((x) => x.name === c);
 if (!has('stock_moves', 'purchase_id')) db.exec('ALTER TABLE stock_moves ADD COLUMN purchase_id INTEGER; CREATE INDEX IF NOT EXISTS idx_moves_pur ON stock_moves(purchase_id)');
 if (!has('stock_moves', 'list_price')) db.exec('ALTER TABLE stock_moves ADD COLUMN list_price REAL');
+if (!has('purchases', 'due_date')) db.exec('ALTER TABLE purchases ADD COLUMN due_date TEXT'); // hẹn trả NCC (vd đơn T12 trả 05/01)
 if (!has('materials', 'sku')) db.exec('ALTER TABLE materials ADD COLUMN sku TEXT'); // mã hàng của NCC (vd MB442150)
 
 const PAY_METHODS = ['Tiền mặt', 'Chuyển khoản'];
@@ -50,6 +51,14 @@ function detail(id) {
       WHERE s.purchase_id=? ORDER BY s.id`).all(id),
     pays: db.prepare('SELECT * FROM purchase_pays WHERE purchase_id=? ORDER BY date, id').all(id) };
 }
+const markup = () => { const v = Number((db.prepare("SELECT value FROM settings WHERE key='retail_markup'").get() || {}).value); return Number.isFinite(v) && v >= 0 ? v : 30; };
+const sellFrom = (unitCost, mk = markup()) => Math.ceil(unitCost * (1 + mk / 100) / 1000) * 1000; // làm tròn LÊN nghìn
+// Phiếu còn nợ NCC sắp đến / quá hẹn trả (Nhắc nhở – chỉ Lãnh đạo)
+function dueSoon(days) {
+  const lim = L.addDays ? L.addDays(today(), days) : today();
+  return db.prepare("SELECT * FROM purchases WHERE deleted=0 AND due_date IS NOT NULL AND due_date<=? ORDER BY due_date, id").all(lim).map(head).filter((p) => p.owe > 0)
+    .map((p) => ({ id: p.id, code: p.code, date: p.date, supplier: p.supplier, ref_no: p.ref_no, due_date: p.due_date, owe: p.owe, late: p.due_date < today() }));
+}
 // Tiền trả NCC trong kỳ (cho dòng tiền) – phiếu đã xóa không tính
 function paidBetween(from, to) {
   return db.prepare(`SELECT COALESCE(SUM(x.amount),0) s FROM purchase_pays x JOIN purchases p ON p.id=x.purchase_id WHERE p.deleted=0 AND x.date BETWEEN ? AND ?`).get(from, to).s;
@@ -64,6 +73,7 @@ function create(b, user) {
     const dup = db.prepare('SELECT code FROM purchases WHERE deleted=0 AND ref_no=? AND IFNULL(supplier,\'\')=?').get(refNo, supplier || '');
     if (dup) throw new HttpError(409, `Số phiếu ${refNo} của NCC này đã nhập (${dup.code}). Nhập lại sẽ cộng kho 2 lần.`);
   }
+  const due = isDate(b.due_date) ? b.due_date : null;
   const clean = lines.map((l, i) => {
     const qty = Number(l.qty), price = Math.max(0, Math.round(Number(l.price) || 0)), disc = Math.max(0, Math.round(Number(l.discount) || 0));
     if (!(qty > 0)) throw bad(`Dòng ${i + 1}: nhập số lượng`);
@@ -80,11 +90,12 @@ function create(b, user) {
   const payNow = Math.min(total, Math.max(0, Math.round(Number(b.paid) || 0)));
   const method = PAY_METHODS.includes(b.pay_method) ? b.pay_method : 'Chuyển khoản';
   const { parseSize } = require('./stock');
-  let created = 0;
+  let created = 0, created_auto = [];
   const id = db.transaction(() => {
     const code = nextCode('purchases', 'PN', 4);
-    const pid = db.prepare('INSERT INTO purchases(code,date,supplier,ref_no,subtotal,discount,total,note,created_by) VALUES (?,?,?,?,?,?,?,?,?)')
-      .run(code, date, supplier, refNo, subtotal, discount, total, str(b.note), user.id).lastInsertRowid;
+    const pid = db.prepare('INSERT INTO purchases(code,date,supplier,ref_no,subtotal,discount,total,note,created_by,due_date) VALUES (?,?,?,?,?,?,?,?,?,?)')
+      .run(code, date, supplier, refNo, subtotal, discount, total, str(b.note), user.id, payNow >= total ? null : due).lastInsertRowid;
+    const autoSell = [];
     for (const l of clean) {
       let mid = l.mid;
       if (!mid) {
@@ -100,15 +111,29 @@ function create(b, user) {
         }
       }
       if (l.sell != null) db.prepare('UPDATE materials SET sell_price=? WHERE id=?').run(l.sell, mid);
+      l.mid2 = mid;
       if (l.sku) db.prepare("UPDATE materials SET sku=? WHERE id=? AND IFNULL(sku,'')=''").run(l.sku, mid);
       db.prepare("INSERT INTO stock_moves(material_id,date,kind,qty,unit_cost,list_price,supplier,note,created_by,purchase_id) VALUES (?,?,'in',?,?,?,?,?,?,?)")
         .run(mid, date, l.qty, l.net * f, l.price, supplier, `Phiếu nhập ${code}${refNo ? ' · ' + refNo : ''}`, user.id, pid);
     }
+    // Hàng bán lẻ chưa có giá bán → tự đặt = giá nhập thực bình quân của phiếu này (sau mọi chiết khấu, kể cả hàng tặng) + retail_markup %
+    const mk = markup();
+    for (const mid of [...new Set(clean.map((l) => l.mid2))]) {
+      const m = db.prepare('SELECT kind, sell_price, name FROM materials WHERE id=?').get(mid);
+      if (m.kind !== 'retail' || m.sell_price > 0 || clean.some((l) => l.mid2 === mid && l.sell != null)) continue;
+      const ls = clean.filter((l) => l.mid2 === mid), q = ls.reduce((a, l) => a + l.qty, 0);
+      const unit = q ? ls.reduce((a, l) => a + l.qty * l.net * f, 0) / q : 0;
+      if (!(unit > 0)) continue;
+      const sell = sellFrom(unit, mk);
+      db.prepare('UPDATE materials SET sell_price=? WHERE id=?').run(sell, mid);
+      autoSell.push({ name: m.name, cost: Math.round(unit), sell });
+    }
+    created_auto = autoSell;
     if (payNow > 0) db.prepare('INSERT INTO purchase_pays(purchase_id,date,amount,method,created_by) VALUES (?,?,?,?,?)').run(pid, date, payNow, method, user.id);
     return pid;
   })();
   audit(user.id, 'purchase_create', 'purchases', id, { supplier, ref_no: refNo, total, lines: clean.length, created });
-  return { ...detail(id), created };
+  return { ...detail(id), created, auto_sell: created_auto };
 }
 
 function mount(app, { OWNER }) {
@@ -117,7 +142,7 @@ function mount(app, { OWNER }) {
       WHERE IFNULL(supplier,'')<>'' GROUP BY supplier ORDER BY d DESC LIMIT 80`).all().map((r) => r.s);
     const grp = db.prepare("SELECT kind, grp, COUNT(*) n FROM materials WHERE IFNULL(grp,'')<>'' GROUP BY kind, grp ORDER BY n DESC").all();
     const units = db.prepare("SELECT unit, COUNT(*) n FROM materials WHERE IFNULL(unit,'')<>'' GROUP BY unit ORDER BY n DESC LIMIT 30").all().map((r) => r.unit);
-    res.json({ suppliers: sup, groups: grp, units, pay_methods: PAY_METHODS });
+    res.json({ suppliers: sup, groups: grp, units, pay_methods: PAY_METHODS, markup: markup() });
   });
   app.get('/api/purchases', OWNER, (req, res) => {
     const t = today(); const from = isDate(req.query.from) ? req.query.from : t.slice(0, 8) + '01'; const to = isDate(req.query.to) ? req.query.to : t;
@@ -134,7 +159,12 @@ function mount(app, { OWNER }) {
     db.prepare('INSERT INTO purchase_pays(purchase_id,date,amount,method,created_by) VALUES (?,?,?,?,?)')
       .run(p.id, isDate(req.body.date) ? req.body.date : today(), amt, PAY_METHODS.includes(req.body.method) ? req.body.method : 'Chuyển khoản', req.user.id);
     audit(req.user.id, 'purchase_pay', 'purchases', p.id, { amount: amt });
+    if (detail(p.id).owe <= 0) db.prepare('UPDATE purchases SET due_date=NULL WHERE id=?').run(p.id);
     res.json(detail(p.id));
+  });
+  app.post('/api/purchases/:id/due', OWNER, (req, res) => {
+    db.prepare('UPDATE purchases SET due_date=? WHERE id=? AND deleted=0').run(isDate(req.body.due_date) ? req.body.due_date : null, int(req.params.id));
+    res.json(detail(int(req.params.id)));
   });
   app.delete('/api/purchases/:id', OWNER, (req, res) => {
     const p = detail(int(req.params.id)); if (p.deleted) throw bad('Phiếu đã xóa');
@@ -147,4 +177,4 @@ function mount(app, { OWNER }) {
   });
 }
 
-module.exports = { mount, create, detail, paidBetween };
+module.exports = { mount, create, detail, paidBetween, dueSoon, sellFrom, markup };

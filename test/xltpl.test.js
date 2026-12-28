@@ -100,3 +100,26 @@ test('file sai mẫu báo rõ thiếu cột', async () => {
   const wb = new ExcelJS.Workbook(); wb.addWorksheet('x').addRow(['abc']);
   await assert.rejects(X.run('purchase', Buffer.from(await wb.xlsx.writeBuffer()), owner(), {}), /không đúng mẫu/);
 });
+
+test('Nhập hàng: hẹn trả NCC → nhắc trả; hàng bán lẻ chưa có giá tự đặt = giá nhập thực + 30% (kể cả mua 5 tặng 1)', async () => {
+  const u = owner();
+  const P = require('../server/purchase');
+  const L = require('../server/logic');
+  const tpl = await X.template('purchase');
+  // Ngày, Số phiếu, NCC, Tên hàng, Loại, ĐV, SL, Giá, CK, Giá bán, Đã trả, Trả bằng, Hẹn trả, Ghi chú
+  const due = L.addDays(L.today(), 2).split('-').reverse().join('/');
+  const buf = await fill(tpl, [
+    [L.today().split('-').reverse().join('/'), 'BH007686', 'Davines', 'Kem giữ nếp Test Paste 125ml', 'Bán lẻ', 'Hộp', 5, 435000, null, null, null, null, due],
+    [L.today().split('-').reverse().join('/'), 'BH007686', 'Davines', 'Kem giữ nếp Test Paste 125ml', 'Bán lẻ', 'Hộp', 1, 435000, 435000],
+  ]);
+  let r = await X.run('purchase', buf, u, { apply: false });
+  assert.ok(r.rows[0].warns.some((w) => /tự đặt 472\.000/.test(w)), JSON.stringify(r.rows[0].warns));
+  r = await X.run('purchase', buf, u, { apply: true });
+  const m = db.prepare("SELECT * FROM materials WHERE name='Kem giữ nếp Test Paste 125ml'").get();
+  assert.equal(m.sell_price, 472000); // 2.175.000 / 6 = 362.500 × 1,3 = 471.250 → làm tròn lên 472.000
+  const p = db.prepare("SELECT * FROM purchases WHERE ref_no='BH007686'").get();
+  assert.equal(p.total, 2175000); assert.ok(p.due_date);
+  assert.ok(P.dueSoon(3).some((x) => x.id === p.id && x.owe === 2175000));
+  // Chưa trả NCC vẫn có hàng trong kho để bán
+  assert.equal(stock(m.id), 6);
+});
