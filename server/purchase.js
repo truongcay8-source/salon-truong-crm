@@ -187,6 +187,42 @@ function mount(app, { OWNER }) {
     db.prepare('UPDATE purchases SET due_date=? WHERE id=? AND deleted=0').run(isDate(req.body.due_date) ? req.body.due_date : null, int(req.params.id));
     res.json(detail(int(req.params.id)));
   });
+  // Sửa đầu phiếu (Vinh 28/12: nhập tay quên NCC / số phiếu / chiết khấu cả phiếu). Đổi CK → chia lại giá vốn các dòng,
+  // tính lại giá vốn bình quân + giá cốt các lượt đã dùng hàng đó.
+  app.post('/api/purchases/:id/edit', OWNER, (req, res) => {
+    const p = detail(int(req.params.id)); if (p.deleted) throw bad('Phiếu đã xóa');
+    const b = req.body || {};
+    const supplier = b.supplier == null ? p.supplier : str(b.supplier);
+    const refNo = b.ref_no == null ? p.ref_no : str(b.ref_no);
+    if (refNo && supplier && db.prepare('SELECT 1 FROM purchases WHERE deleted=0 AND id<>? AND lower(ref_no)=lower(?) AND lower(IFNULL(supplier,\'\'))=lower(?)').get(p.id, refNo, supplier))
+      throw bad(`Số phiếu ${refNo} của ${supplier} đã có ở phiếu khác`);
+    const subtotal = p.subtotal || (p.total + (p.discount || 0));
+    const discount = b.discount == null || b.discount === '' ? p.discount : Math.min(subtotal, Math.max(0, Math.round(Number(String(b.discount).replace(/[^\d]/g, '')) || 0)));
+    const total = subtotal - discount;
+    if (total < p.paid) throw bad(`Đã trả NCC ${p.paid.toLocaleString('vi-VN')}đ, lớn hơn tổng mới`);
+    const { avgCost } = require('./stock');
+    const mids = [];
+    db.transaction(() => {
+      if (discount !== p.discount && p.total > 0) {
+        const k = total / p.total;
+        for (const mv of db.prepare("SELECT id, material_id FROM stock_moves WHERE purchase_id=? AND kind='in'").all(p.id)) {
+          db.prepare('UPDATE stock_moves SET unit_cost=unit_cost*? WHERE id=?').run(k, mv.id); mids.push(mv.material_id);
+        }
+      }
+      db.prepare('UPDATE purchases SET supplier=?, ref_no=?, discount=?, subtotal=?, total=? WHERE id=?').run(supplier, refNo, discount, subtotal, total, p.id);
+      db.prepare("UPDATE stock_moves SET supplier=?, note=? WHERE purchase_id=?").run(supplier, `Phiếu nhập ${p.code}${refNo ? ' · ' + refNo : ''}`, p.id);
+      const setCost = db.prepare("UPDATE visits SET cost=(SELECT COALESCE(ROUND(SUM(-qty*unit_cost)),0) FROM stock_moves WHERE visit_id=? AND kind IN ('use','sale')) WHERE id=?");
+      for (const mid of [...new Set(mids)]) {
+        const avg = avgCost(mid);
+        const vids = db.prepare("SELECT DISTINCT visit_id v FROM stock_moves WHERE material_id=? AND kind IN ('use','sale') AND visit_id IS NOT NULL").all(mid).map((r) => r.v);
+        db.prepare("UPDATE stock_moves SET unit_cost=? WHERE material_id=? AND kind IN ('use','sale','adjust')").run(avg, mid);
+        for (const v of vids) setCost.run(v, v);
+      }
+      if (total <= p.paid) db.prepare('UPDATE purchases SET due_date=NULL WHERE id=?').run(p.id);
+    })();
+    audit(req.user.id, 'purchase_edit', 'purchases', p.id, { before: { supplier: p.supplier, ref_no: p.ref_no, discount: p.discount }, after: { supplier, ref_no: refNo, discount } });
+    res.json(detail(p.id));
+  });
   app.get('/api/purchase-drafts', OWNER, (req, res) => res.json(drafts()));
   app.post('/api/purchase-drafts/:id/:act', OWNER, (req, res) => {
     const d = db.prepare("SELECT * FROM purchase_drafts WHERE id=? AND status='pending'").get(int(req.params.id));

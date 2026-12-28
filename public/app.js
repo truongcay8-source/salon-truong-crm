@@ -3004,7 +3004,13 @@ async function purchaseView(id, reload) {
       ${p.pays.map((x) => `<div class="small muted" style="padding-left:10px">${dmy(x.date)} · ${esc(x.method || '')} · ${money(x.amount)}</div>`).join('')}
       ${p.owe ? `<div class="stat-line"><span>Hẹn trả NCC</span><span><input type="date" id="ppDue" value="${p.due_date || ''}" style="width:auto"></span></div>` : ''}</div>
     ${p.owe ? `<form id="ppf" class="row" style="gap:6px;flex-wrap:wrap;margin-top:8px"><input name="amount" inputmode="numeric" value="${p.owe}" style="width:130px"><select name="method" style="width:auto"><option>Chuyển khoản</option><option>Tiền mặt</option></select><input type="date" name="date" value="${S.today}" style="width:auto"><button class="btn sm primary">Trả NCC</button></form>` : ''}
+    <details class="rm-done" style="margin-top:8px"${p.supplier ? '' : ' open'}><summary>Sửa NCC · số phiếu · chiết khấu cả phiếu</summary>
+      <form id="ppe" class="row" style="gap:6px;flex-wrap:wrap;margin-top:6px"><input name="supplier" placeholder="Nhà cung cấp" value="${esc(p.supplier || '')}" style="width:170px">
+      <input name="ref_no" placeholder="Số phiếu NCC" value="${esc(p.ref_no || '')}" style="width:150px">
+      <input name="discount" inputmode="numeric" placeholder="CK cả phiếu" value="${p.discount || ''}" style="width:130px"><button class="btn sm">Lưu</button></form>
+      <div class="small muted">Tổng trước CK ${money(p.subtotal || p.total + (p.discount || 0))}. Đổi chiết khấu thì giá vốn từng dòng tự chia lại.</div></details>
     <div class="err"></div><div class="modal-foot"><button class="btn danger" id="ppDel">Xóa phiếu (trừ lại kho)</button></div>`, true);
+  $('#ppe').onsubmit = (e) => { e.preventDefault(); guard($('#ppe button'), async () => { const r = await api(`/purchases/${p.id}/edit`, { method: 'POST', body: formData($('#ppe')) }); toast('Đã lưu phiếu · tổng ' + money(r.total)); closeModal(); reload(); purchaseView(p.id, reload); }); };
   if ($('#ppf')) $('#ppf').onsubmit = (e) => { e.preventDefault(); guard($('#ppf button'), async () => { await api(`/purchases/${p.id}/pay`, { method: 'POST', body: formData($('#ppf')) }); toast('Đã ghi trả NCC'); closeModal(); reload(); }); };
   if ($('#ppDue')) $('#ppDue').onchange = () => guard($('#ppDue'), async () => { await api(`/purchases/${p.id}/due`, { method: 'POST', body: { due_date: $('#ppDue').value } }); toast('Đã lưu hẹn trả'); reload(); });
   $('#ppDel').onclick = () => guard($('#ppDel'), async () => { if (!confirm(`Xóa phiếu ${p.code}? Kho sẽ trừ lại ${p.lines.length} mặt hàng.`)) return; await api('/purchases/' + p.id, { method: 'DELETE' }); toast('Đã xóa phiếu'); closeModal(); reload(); });
