@@ -664,7 +664,7 @@ test('giá cốt: chữ công thức chưa khớp hàng kho → đầu tính thi
   let H = F.headCost(d, d, 0.25);
   let row = H.rows.find((x) => x.id === v.id);
   assert.equal(row.source, 'Công thức (thiếu)');
-  assert.equal(row.cost, 50000);
+  assert.equal(row.cost, 225000); // tính thiếu (50k) < 30% giá dịch vụ → lấy 30% để không lãi ảo (Vinh 28/12)
   const it = H.issues.find((x) => x.kind === 'unknown' && /xxlamau/.test(x.label));
   assert.ok(it && it.heads >= 1, JSON.stringify(H.issues));
   assert.equal((await o.post('/finance/formula-key', { material_id: m2, key: 'xxlamau' })).status, 200);

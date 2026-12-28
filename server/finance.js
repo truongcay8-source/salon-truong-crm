@@ -49,7 +49,7 @@ function headCost(from, to, rate) {
       r.lines.forEach((l, i) => { if (p.lines[i] && p.lines[i].guessed) l.guessed = true; });
       r.partial = !!((p.unknownKeys || []).length || (p.warn || []).length || p.lines.some((l) => !ac(l.material_id)));
       const c = r.lines.reduce((s, l) => s + l.cost, 0);
-      if (c > 0) { r.cost = c; r.source = r.partial ? 'Công thức (thiếu)' : 'Công thức'; r.formula = text; return r; }
+      if (c > 0) { r.cost = r.partial ? Math.max(c, Math.round(r.price * rate)) : c; r.source = r.partial ? 'Công thức (thiếu)' : 'Công thức'; r.formula = text; return r; }
       r.formula = text;
     }
     r.cost = Math.round(r.price * rate); r.source = 'Ước tính';
@@ -122,8 +122,17 @@ const DEFAULT_FIXED = [
   { name: 'Phần mềm (YouTube…)', amount: 100000, cash: 1, note: '' },
 ];
 // % giá vốn ước tính cho lượt KHÔNG ghi xuất kho (theo doanh thu dòng đó)
-const DEFAULT_RATES = { 'Hóa chất': 0.25, 'Gội & chăm sóc': 0.10, 'Cắt': 0.03, 'Bán sản phẩm': 0.60 };
+// Vinh 28/12: hóa chất chưa ghi công thức / công thức thiếu → ước 30% (trước 25%) để tránh lãi ảo
+const DEFAULT_RATES = { 'Hóa chất': 0.30, 'Gội & chăm sóc': 0.10, 'Cắt': 0.03, 'Bán sản phẩm': 0.60 };
 
+// Nâng cấp 1 lần: % hóa chất đã lưu là 25% (mặc định cũ) → 30%
+try {
+  const c = db.prepare("SELECT value FROM fin_conf WHERE key='rates'").get();
+  if (c && !db.prepare("SELECT 1 FROM fin_conf WHERE key='rates_chem30'").get()) {
+    const v = JSON.parse(c.value); if (Number(v['Hóa chất']) === 0.25) { v['Hóa chất'] = 0.30; db.prepare("UPDATE fin_conf SET value=? WHERE key='rates'").run(JSON.stringify(v)); }
+  }
+  db.prepare("INSERT OR IGNORE INTO fin_conf(key,value) VALUES ('rates_chem30','1')").run();
+} catch { /* bảng chưa có */ }
 const getConf = (k, def) => { const r = db.prepare('SELECT value FROM fin_conf WHERE key=?').get(k); if (!r) return def; try { return JSON.parse(r.value); } catch { return def; } };
 const setConf = (k, v) => db.prepare('INSERT INTO fin_conf(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(k, JSON.stringify(v));
 const isMonth = (m) => /^\d{4}-\d{2}$/.test(String(m || ''));
@@ -146,7 +155,7 @@ function report(month) {
   const useCost = Math.round((moves.find((x) => x.kind === 'use') || {}).cost || 0);
   const saleCost = Math.round((moves.find((x) => x.kind === 'sale') || {}).cost || 0);
   const hc = headCost(from, to, Number(rates['Hóa chất']) || 0);
-  const fromFormula = new Map(hc.rows.filter((x) => x.source === 'Công thức').map((x) => [x.id, x.cost]));
+  const fromFormula = new Map(hc.rows.filter((x) => x.source === 'Công thức' || x.source === 'Công thức (thiếu)').map((x) => [x.id, x.cost]));
   const est = {}; let estVisits = 0;
   const vis = db.prepare(`SELECT v.id,
       EXISTS(SELECT 1 FROM stock_moves WHERE visit_id=v.id AND kind='use') has_use,
