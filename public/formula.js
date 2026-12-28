@@ -18,6 +18,10 @@
     // Mã hàng kho (VT0123) cũng đọc được: trang Ghi công thức chọn tuýp chưa có mã viết tắt thì chèn mã hàng
     for (const m of mats) { const s = squash(m.code); if (s.length >= 4) keyed.push({ k: s, m }); }
     keyed.sort((a, b) => b.k.length - a.k.length);
+    // Vinh 28/12: tuýp có số màu ngay trong tên (vd "Thuốc nhuộm tóc Conscious 8NB – 80gr") → thợ ghi "8nb", "ta", "10p" là trừ đúng tuýp đó
+    // (ưu tiên hơn Ordeve mặc định). Mã ngắn nên chỉ khớp NGUYÊN TỪ, không khớp chữ nằm trong chữ khác.
+    const shade = new Map();
+    for (const m of mats) { const x = fold(m.name).match(/\bconscious\s+(\d{0,2}[a-z]{1,3})\b/); if (x && !shade.has(x[1])) shade.set(x[1], m); }
     // Vinh 28/12: thợ hay gõ số màu (có dấu chấm) DÍNH LIỀN lượng: "6.4640ml" = 6.46 + 40ml. Số màu chỉ có 1–2 chữ số sau dấu chấm,
     // nên phần thập phân ≥3 chữ số là bị dính. Tách thử: lượng 1–200, không bắt đầu bằng 0. Còn nhiều cách đọc thì ưu tiên cách
     // có số màu khớp kho; vẫn nhiều cách → KHÔNG đoán (không trừ kho), báo để người ghi sửa lại.
@@ -98,7 +102,8 @@
     };
     for (const c of colors) {
       const s = squash(c.label);
-      const hit = keyed.find((x) => s.includes(x.k)) || fuzzy(s);
+      const sh = c.label.split(/\s+/).map(squash).map((w) => shade.get(w)).find(Boolean);
+      const hit = keyed.find((x) => s.includes(x.k)) || (sh && { m: sh }) || fuzzy(s);
       const mat = hit ? hit.m : /[a-z]/.test(s) && /\d/.test(s) ? def : null;
       if (mat) add(mat, c.amt, c.label, !hit); else { unknown.push(c.label + ' ' + c.amt + 'ml'); unknownKeys.push({ label: c.label, amt: c.amt }); }
     }

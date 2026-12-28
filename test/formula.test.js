@@ -67,3 +67,14 @@ test('số màu dính liền lượng: 6.4640ml = 6.46 + 40ml; nhiều cách đ�
   r = parseFormula('2.5ml 6.46 + 9nb 30g', N);
   assert.deepEqual(by(r), { 6: 2.5, 1: 30 });
 });
+
+test('số màu trùng tuýp Conscious trong kho → trừ Conscious, còn lại vẫn Ordeve', () => {
+  const N = [...M, { id: 11, name: 'Thuốc nhuộm tóc Conscious 8NB – 80gr', kind: 'service', size: 80, size_unit: 'g' },
+    { id: 12, name: 'Thuốc nhuộm tóc Conscious TA – 80gr', kind: 'service', size: 80, size_unit: 'g' },
+    { id: 13, name: 'Thuốc nhuộm tóc Conscious 10P – 80gr', kind: 'service', size: 80, size_unit: 'g' }];
+  const r = parseFormula('Chấm chân: 10p 30ml 8nb 5ml ta 3ml 7cb 20ml oxi 20', N);
+  const by = Object.fromEntries(r.lines.map((l) => [l.material_id, l.amt]));
+  assert.deepEqual(by, { 13: 30, 11: 5, 12: 3, 1: 20, 3: 58 });
+  // "tam" không bị hiểu là TA
+  assert.ok(!parseFormula('tam 10ml', N).lines.some((l) => l.material_id === 12));
+});
