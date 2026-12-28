@@ -43,7 +43,7 @@ function headCost(from, to, rate) {
       r.lines = p.lines.map((l) => { const m = byId.get(l.material_id); return { name: l.name, amt: l.amt, unit: l.unit, cost: Math.round((m && m.size ? l.amt / m.size : l.amt) * ac(l.material_id)) }; });
       r.unknown = p.unknown;
       // Vinh 23/12: chữ trong công thức chưa khớp hàng kho / hàng chưa có dung tích / chưa có giá nhập → đầu đó tính THIẾU
-      for (const u of p.unknownKeys || []) addIssue(u.oxi ? 'oxi' : 'unknown', u.oxi ? u.label : u.label, r, u.amt);
+      for (const u of p.unknownKeys || []) addIssue(u.oxi ? 'oxi' : u.ambiguous ? 'ambiguous' : 'unknown', u.label, r, u.amt);
       for (const w of p.warn || []) addIssue('nosize', w.split(':')[0], r);
       for (const l of p.lines) if (!ac(l.material_id)) addIssue('nocost', l.name, r, l.amt, l.material_id);
       r.lines.forEach((l, i) => { if (p.lines[i] && p.lines[i].guessed) l.guessed = true; });

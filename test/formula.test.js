@@ -46,3 +46,35 @@ test('nhiều màu: lượng đứng trước màu, gõ sai nhẹ, oxi tính the
   r = parseFormula('9cobbalt 10ml oxic20', N);
   assert.deepEqual(by(r), { 2: 10, 3: 10 });
 });
+
+test('số màu dính liền lượng: 6.4640ml = 6.46 + 40ml; nhiều cách đọc thì không đoán', () => {
+  const N = [...M, { id: 6, name: 'Mask 6.46', kind: 'service', size: 100, size_unit: 'ml', formula_keys: '6.46' },
+    { id: 7, name: 'Mask 6.11', kind: 'service', size: 100, size_unit: 'ml', formula_keys: '6.11' },
+    { id: 8, name: 'Mask 4.14', kind: 'service', size: 100, size_unit: 'ml', formula_keys: '4.14' }];
+  const by = (r) => Object.fromEntries(r.lines.map((l) => [l.material_id, l.amt]));
+  let r = parseFormula('chấm chân 6,4630 + 4.1415g + oxi 20', N);
+  assert.deepEqual(by(r), { 6: 30, 8: 15, 3: 45 });
+  assert.ok(r.lines.find((l) => l.material_id === 6).guessed);
+  // 6.1150: 6.1 150ml hay 6.11 50ml → chỉ 6.11 có trong kho → 6.11 50ml
+  r = parseFormula('6.1150 + oxi 20', N);
+  assert.deepEqual(by(r), { 7: 50, 3: 50 });
+  // 6.4150: 6.4 150ml hay 6.41 50ml, cả hai đều chưa có trong kho → không trừ kho, báo để ghi lại
+  r = parseFormula('6.4150 oxi 20', N);
+  assert.equal(r.lines.length, 0);
+  assert.equal(r.ambiguous.length, 1);
+  assert.match(r.unknown[0], /6\.4 150ml hay 6\.41 50ml/);
+  // số thập phân bình thường không bị tách
+  r = parseFormula('2.5ml 6.46 + 9nb 30g', N);
+  assert.deepEqual(by(r), { 6: 2.5, 1: 30 });
+});
+
+test('số màu trùng tuýp Conscious trong kho → trừ Conscious, còn lại vẫn Ordeve', () => {
+  const N = [...M, { id: 11, name: 'Thuốc nhuộm tóc Conscious 8NB – 80gr', kind: 'service', size: 80, size_unit: 'g' },
+    { id: 12, name: 'Thuốc nhuộm tóc Conscious TA – 80gr', kind: 'service', size: 80, size_unit: 'g' },
+    { id: 13, name: 'Thuốc nhuộm tóc Conscious 10P – 80gr', kind: 'service', size: 80, size_unit: 'g' }];
+  const r = parseFormula('Chấm chân: 10p 30ml 8nb 5ml ta 3ml 7cb 20ml oxi 20', N);
+  const by = Object.fromEntries(r.lines.map((l) => [l.material_id, l.amt]));
+  assert.deepEqual(by, { 13: 30, 11: 5, 12: 3, 1: 20, 3: 58 });
+  // "tam" không bị hiểu là TA
+  assert.ok(!parseFormula('tam 10ml', N).lines.some((l) => l.material_id === 12));
+});

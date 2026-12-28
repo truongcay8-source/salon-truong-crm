@@ -3393,7 +3393,7 @@ VIEWS.finance = async (main) => {
   const estTxt = Object.entries(C.est).map(([g, v]) => `${esc(g)} ${money(v)}${r.rates[g] != null ? ` (${pct(r.rates[g])})` : ''}`).join(' · ');
   const H = r.head_cost;
   // Vinh 23/12: công thức có chữ app chưa hiểu → giá cốt bị thấp mà không biết. Hiện rõ đầu nào tính đủ / thiếu / ước + gắn mã nhanh
-  const ISS_KIND = { unknown: 'Chưa khớp hàng kho', oxi: 'Chưa có oxi trong kho', nosize: 'Hàng chưa khai dung tích', nocost: 'Hàng chưa có giá nhập' };
+  const ISS_KIND = { ambiguous: 'Số màu dính lượng, đọc được nhiều cách', unknown: 'Chưa khớp hàng kho', oxi: 'Chưa có oxi trong kho', nosize: 'Hàng chưa khai dung tích', nocost: 'Hàng chưa có giá nhập' };
   const keyOf = (l) => String(l || '').toLowerCase().replace(/^[\d.\s]+/, '').trim() || String(l || '').trim();
   const chemMats = (S.materials || []).filter((m) => m.kind !== 'retail' && m.active !== 0).sort((a, b) => a.name.localeCompare(b.name, 'vi'));
   const qualCard = H && H.heads ? `<div class="card fin-qual"><h3>Độ chính xác giá cốt hóa chất</h3>
@@ -3404,7 +3404,7 @@ VIEWS.finance = async (main) => {
       <div class="table-wrap"><table class="iss"><thead><tr><th>Chữ trong công thức / hàng</th><th>Vấn đề</th><th class="num">Số đầu</th><th>Xử lý</th></tr></thead><tbody>
         ${H.issues.map((it, i) => `<tr><td><b>${esc(it.label)}</b>${it.amt ? ` <span class="small muted">· ${Math.round(it.amt)}ml/g</span>` : ''}<details class="small muted"><summary>Xem đầu</summary>${it.visits.map((v) => `${dmy(v.date).slice(0, 5)} ${esc(v.customer || '')} <span class="muted">${esc(v.code || '')}</span>`).join('<br>')}</details></td>
           <td class="small">${ISS_KIND[it.kind] || ''}</td><td class="num"><b>${it.heads}</b></td>
-          <td>${it.kind === 'oxi' ? '<span class="small">Vào Kho thêm hàng oxi, tên có số vol (vd <b>Oxi 20vol</b>) + giá nhập</span>' : it.kind === 'unknown' ? `<div class="row" style="gap:4px;flex-wrap:nowrap"><input class="iss-key" data-i="${i}" value="${esc(keyOf(it.label))}" style="width:110px" title="Mã sẽ thêm vào hàng"><select class="iss-mat" data-i="${i}" style="min-width:160px"><option value="">Chọn hàng kho…</option>${chemMats.map((m) => `<option value="${m.id}">${esc(m.name)}</option>`).join('')}</select><button class="btn sm primary" data-iss="${i}">Gắn</button></div>`
+          <td>${it.kind === 'ambiguous' ? '<span class="small">Mở đầu đó, sửa công thức có dấu cách: vd <b>6.41 50ml</b></span>' : it.kind === 'oxi' ? '<span class="small">Vào Kho thêm hàng oxi, tên có số vol (vd <b>Oxi 20vol</b>) + giá nhập</span>' : it.kind === 'unknown' ? `<div class="row" style="gap:4px;flex-wrap:nowrap"><input class="iss-key" data-i="${i}" value="${esc(keyOf(it.label))}" style="width:110px" title="Mã sẽ thêm vào hàng"><select class="iss-mat" data-i="${i}" style="min-width:160px"><option value="">Chọn hàng kho…</option>${chemMats.map((m) => `<option value="${m.id}">${esc(m.name)}</option>`).join('')}</select><button class="btn sm primary" data-iss="${i}">Gắn</button></div>`
             : `<a href="#stock" class="small">Vào Kho sửa ${it.kind === 'nosize' ? 'dung tích' : 'giá nhập'}</a>`}</td></tr>`).join('')}
       </tbody></table></div>` : '<div class="small" style="margin-top:6px">Công thức đã khớp hết hàng kho.</div>'}
     </div>` : '';
