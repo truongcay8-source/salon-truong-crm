@@ -758,17 +758,49 @@ function debtPay(d, onDone) {
     send($('#dpW'), { waive: true, note: f.note.value }, (x) => `Đã bỏ nợ ${money(x.amount)}${x.left ? ' · còn nợ ' + money(x.left) : ''}`);
   };
 }
+// Thẻ tri ân dùng chung khi thu chung (Vinh 29/12): chia theo tỷ lệ giá từng hóa đơn → mỗi thợ gánh 1 phần, không dồn 1 người
+function prorate(amount, weights) {
+  const sum = weights.reduce((s, w) => s + w, 0);
+  if (!(sum > 0) || !(amount > 0)) return weights.map(() => 0);
+  const raw = weights.map((w) => (amount * w) / sum), out = raw.map(Math.floor);
+  let rest = amount - out.reduce((s, x) => s + x, 0);
+  raw.map((x, i) => [x - Math.floor(x), i]).sort((a, b) => b[0] - a[0]).forEach(([, i]) => { if (rest > 0) { out[i]++; rest--; } });
+  return out;
+}
+// Ô chọn thẻ tri ân + tip riêng trong khung thu chung
+function gpExtraHtml(gifts) {
+  return `${gifts.length ? `<div><label>Trừ thẻ tri ân <span class="small muted">(chia theo giá cho cả nhóm)</span></label><select data-gpx="gift"><option value="">Không dùng thẻ</option>
+      ${gifts.map((g) => `<option value="${g.id}">${esc(g.code)} · ${esc(g.customer_name)} · còn ${money(g.balance)}</option>`).join('')}</select></div>` : ''}
+    <div><label>Tip riêng cho 1 người</label><div class="row" style="gap:4px"><input type="number" data-gpx="tipp" min="0" step="1000" placeholder="số tiền" style="flex:1"><select data-gpx="tipto" style="flex:1">${staffOptions(0, 'Cho ai?')}</select></div></div>`;
+}
+// Thẻ chia cho từng hóa đơn (hôm nay, chưa trừ thẻ) → { gift, by: Map(id → phần thẻ) }
+function gpGiftSplit(box, gifts, sel) {
+  const gs = $('[data-gpx="gift"]', box), g = gs && gifts.find((x) => x.id === Number(gs.value));
+  if (!g) return { gift: 0, by: new Map() };
+  const el = sel.filter((x) => x.today !== false && !(x.card_paid > 0));
+  const amt = Math.min(g.balance, el.reduce((s, x) => s + (x.total || x.left), 0));
+  const sh = prorate(amt, el.map((x) => x.total || x.left));
+  return { gift: amt, by: new Map(el.map((x, i) => [x.id, sh[i]])) };
+}
+function gpToast(r, m) {
+  return `Đã thu chung ${money(r.total)} (${m}) cho ${r.visits.length} người${r.gift ? ' · thẻ tri ân trừ ' + money(r.gift.amount) : ''}${r.tip ? ' · tip chung ' + money(r.tip) : ''}${r.tip_private ? ' · tip riêng ' + money(r.tip_private) : ''}`;
+}
+function gpExtraBody(box) {
+  const v = (k) => { const e = $(`[data-gpx="${k}"]`, box); return e ? e.value : ''; };
+  return { gift_card_id: v('gift') || null, tip_private: v('tipp'), tip_private_to: v('tipto') };
+}
 // Người nhà trả chung (Vinh 17/12): mỗi người 1 hóa đơn, bấm "👨‍👩‍👧 Trả chung" ở phiếu thu → tick cả nhóm, khách trả 1 lần
 async function groupPay(onDone) {
   const list = await api('/pos/group-pay');
   if (!list.length) { toast('Chưa có hóa đơn nào chờ trả chung. Ở phiếu thu từng người bấm "👨‍👩‍👧 Trả chung với người nhà"'); return; }
   const fam = new Set(list.filter((x) => x.group_pay && x.family_id).map((x) => x.family_id));
+  const gifts = await api('/pos/group-pay/gifts?customers=' + list.map((x) => x.customer_id).join(',')).catch(() => []);
   openModal('👨‍👩‍👧 Thanh toán chung', `<form id="gpf"><div class="small muted" style="margin-bottom:6px">Tick những người khách trả chung. Mỗi người vẫn giữ hóa đơn riêng (công thức, hoa hồng đúng người).</div>
     ${list.map((x) => `<label class="stat-line" style="cursor:pointer;gap:8px;align-items:center"><input type="checkbox" data-gp="${x.id}" ${x.group_pay ? 'checked' : ''} style="width:auto;margin:0"><span style="flex:1">
       <b>${esc(x.name)}</b>${x.relation ? ` <span class="badge">${esc(x.relation)}</span>` : ''}${!x.group_pay && x.family_id && fam.has(x.family_id) ? ' <span class="badge">👨‍👩‍👧 cùng nhà</span>' : ''}
-      <div class="small muted">${x.today ? '' : dmy(x.date) + ' · '}${esc(x.time || '')} ${esc(x.code)} · ${esc(x.services || '')} · ${esc(x.staff_name || '')}${x.group_pay ? '' : ' · <i>đang ghi nợ</i>'}</div></span><b>${money(x.left)}</b></label>`).join('')}
+      <div class="small muted">${x.today ? '' : dmy(x.date) + ' · '}${esc(x.time || '')} ${esc(x.code)} · ${esc(x.services || '')} · ${esc(x.staff_name || '')}${x.group_pay ? '' : ' · <i>đang ghi nợ</i>'}</div><div class="small" data-gps="${x.id}"></div></span><b>${money(x.left)}</b></label>`).join('')}
     <div class="stat-line" style="margin-top:6px"><b>Tổng phải thu</b><b id="gpT" style="font-size:20px"></b></div>
-    <div class="form-grid" style="margin:6px 0 0"><div><label>Khách đưa <span class="small muted">(trống = đủ, dư → tip chung)</span></label><input type="number" name="given" min="0" step="1000" placeholder="trống = trả đủ"></div>
+    <div class="form-grid" style="margin:6px 0 0">${gpExtraHtml(gifts)}<div><label>Khách đưa <span class="small muted">(trống = đủ, dư → tip chung)</span></label><input type="number" name="given" min="0" step="1000" placeholder="trống = trả đủ"></div>
       <div><label>Tip chung thêm</label><input type="number" name="tip" min="0" step="1000"></div></div>
     <div class="small" id="gpH"></div>
     <div class="row" style="gap:6px;margin-top:10px;flex-wrap:wrap">${S.settings.payment_methods.slice(0, 3).map((m) => `<button type="button" class="btn primary" data-gpm="${esc(m)}">${payIcon(m)} ${esc(payShort(m))}</button>`).join('')}</div>
@@ -777,15 +809,18 @@ async function groupPay(onDone) {
   const sel = () => list.filter((x) => $(`[data-gp="${x.id}"]`).checked);
   const tot = () => sel().reduce((s, x) => s + x.left, 0);
   const upd = () => {
-    const t = tot(); $('#gpT').textContent = money(t);
+    const sp = gpGiftSplit(f, gifts, sel());
+    list.forEach((x) => { const e = $(`[data-gps="${x.id}"]`, f), sh = sp.by.get(x.id); if (e) e.innerHTML = sh ? `Thẻ trừ ${money(sh)} · còn tính <b>${money(x.left - sh)}</b>` : ''; });
+    const t = tot() - sp.gift; $('#gpT').textContent = money(t);
+    const tp = Number(gpExtraBody(f).tip_private) || 0, need = t + tp;
     const g = f.given.value === '' ? null : Number(f.given.value);
-    $('#gpH').innerHTML = g == null ? '' : g > t ? `<span style="color:var(--ok)">Dư ${money(g - t)} → tip chung</span>` : g < t ? `<b style="color:var(--bad)">Thiếu ${money(t - g)}</b>` : '<span style="color:var(--ok)">✓ Đủ tiền</span>';
+    $('#gpH').innerHTML = (sp.gift ? `Thẻ tri ân trừ <b>${money(sp.gift)}</b> (${Math.round((sp.gift / tot()) * 1000) / 10}% mỗi dịch vụ). ` : '') + (g == null ? '' : g > need ? `<span style="color:var(--ok)">Dư ${money(g - need)} → tip chung</span>` : g < need ? `<b style="color:var(--bad)">Thiếu ${money(need - g)}</b>` : '<span style="color:var(--ok)">✓ Đủ tiền</span>');
   };
-  $$('[data-gp]', f).forEach((c) => (c.onchange = upd)); f.given.oninput = upd; upd();
+  $$('[data-gp]', f).forEach((c) => (c.onchange = upd)); $$('[data-gpx]', f).forEach((c) => (c.oninput = c.onchange = upd)); f.given.oninput = upd; upd();
   $$('[data-gpm]', f).forEach((b) => (b.onclick = () => guard(b, async () => {
     const s = sel(); if (!s.length) throw new Error('Tick ít nhất 1 người');
-    const r = await api('/pos/group-pay', { method: 'POST', body: { visit_ids: s.map((x) => x.id), method: b.dataset.gpm, given: f.given.value, tip: f.tip.value } });
-    closeModal(); toast(`Đã thu chung ${money(r.total)} (${b.dataset.gpm}) cho ${r.visits.length} người${r.tip ? ' · tip ' + money(r.tip) : ''}`); onDone && onDone();
+    const r = await api('/pos/group-pay', { method: 'POST', body: { visit_ids: s.map((x) => x.id), method: b.dataset.gpm, given: f.given.value, tip: f.tip.value, ...gpExtraBody(f) } });
+    closeModal(); toast(gpToast(r, b.dataset.gpm)); onDone && onDone();
   })));
 }
 VIEWS.pos = async (main) => {
@@ -987,6 +1022,38 @@ function cancelForm(a, reload) {
 }
 
 // ---------- Hóa đơn ----------
+// Lãnh đạo: thẻ tri ân đã trừ hết vào 1 hóa đơn (vd Long gà cắt Trường) → chia lại theo tỷ lệ giá cho cả nhóm đi cùng trong ngày
+async function giftSpread(v, done) {
+  let list;
+  try { list = await api('/gift-spread/same-day/' + v.id); } catch (e) { return toast(e.message); }
+  const picked = new Set(list.filter((x) => x.id === v.id || (x.card_id === v.card_id && x.card_paid > 0)).map((x) => x.id));
+  openModal('Chia thẻ tri ân ' + esc(v.card_code || ''), `<div class="small muted" style="margin-bottom:6px">Tick các hóa đơn khách dùng chung thẻ. Thẻ chia theo tỷ lệ giá: mọi dịch vụ gánh cùng 1 %, tổng khách trả giữ đúng.</div>
+    ${list.map((x) => `<label class="stat-line" style="cursor:pointer;gap:8px;align-items:center"><input type="checkbox" data-gsp="${x.id}" ${picked.has(x.id) ? 'checked' : ''} style="width:auto;margin:0"><span style="flex:1"><b>${esc(x.name || '')}</b>
+      <div class="small muted">${esc(x.time || '')} ${esc(x.code)} · ${esc(x.services || '')} · ${esc(x.staff_name || '')}${x.card_paid ? ' · đang trừ thẻ ' + money(x.card_paid) : ''}</div></span><b>${money(x.total)}</b></label>`).join('')}
+    <div id="gspP" style="margin-top:8px"></div><div class="err" id="gspE"></div>
+    <div class="modal-foot"><button class="btn primary" id="gspOk" disabled>Chia lại thẻ</button></div>`);
+  let t;
+  const ids = () => list.filter((x) => $(`[data-gsp="${x.id}"]`).checked).map((x) => x.id);
+  const preview = async () => {
+    $('#gspOk').disabled = true; $('#gspE').textContent = '';
+    try {
+      const p = await api('/gift-spread', { method: 'POST', body: { card_id: v.card_id, visit_ids: ids(), dry: true } });
+      $('#gspP').innerHTML = `<div class="small"><b>Thẻ trừ ${money(p.gift)} / tổng ${money(p.total)} = ${Math.round(p.rate * 1000) / 10}% mỗi dịch vụ · khách còn trả ${money(p.pay)}</b></div>
+        ${p.rows.map((r) => `<div class="small" style="margin-top:4px"><b>${esc(r.code)} ${esc(r.name || '')}</b>: thẻ ${money(r.old)} → <b>${money(r.share)}</b>, còn tính ${money(r.rest)}
+          ${r.items.map((i) => `<div class="muted">· ${esc(i.name)} (${esc(i.staff_name || '')}): ${money(i.price)} − ${money(i.gift)} = ${money(i.rest)}</div>`).join('')}</div>`).join('')}`;
+      $('#gspOk').disabled = false;
+    } catch (e) { $('#gspP').innerHTML = ''; $('#gspE').textContent = e.message; }
+  };
+  $$('[data-gsp]').forEach((c) => (c.onchange = () => { clearTimeout(t); t = setTimeout(preview, 150); }));
+  preview();
+  $('#gspOk').onclick = () => guard($('#gspOk'), async () => {
+    const r = await api('/gift-spread', { method: 'POST', body: { card_id: v.card_id, visit_ids: ids() } });
+    closeModal();
+    const fr = (r.freed || []).reduce((s, x) => s + x.amt, 0);
+    toast(`Đã chia thẻ ${money(r.gift)} cho ${r.rows.length} hóa đơn${fr ? ` · bớt ${money(fr)} tiền thu/nợ thừa` : ''}`);
+    if (done) done();
+  });
+}
 async function showReceipt(id) {
   let r;
   try { r = await api(`/visits/${id}/receipt`); } catch (e) { return toast(e.message); }
@@ -1022,8 +1089,15 @@ async function showReceipt(id) {
   const dhBox = dh.length ? `<div class="card" style="margin:10px 0 0;padding:8px 10px"><b class="small">✏ Các lần trả nợ (chỉ Lãnh đạo sửa)</b>
     ${dh.map((p) => `<div class="stat-line"><span class="small">${dmy(p.date)} · ${p.kind === 'waive' ? 'Không phải trả' : esc(p.method || '')} · <b>${money(p.amount)}</b>${p.by_name ? ` <span class="muted">(${esc(p.by_name)} ghi)</span>` : ''}</span>
       <span class="nowrap"><button class="btn sm" data-dpe="${p.id}">✏ Sửa</button> <button class="btn sm danger" data-dpd="${p.id}">🗑</button></span></div>`).join('')}</div>` : '';
-  openModal('Hóa đơn ' + v.code, html + dhBox + `<div class="modal-foot"><button class="btn" id="rcPrint">🖨 In</button><button class="btn primary" id="rcCopy">📋 Copy gửi Zalo</button>
+  // Thẻ tri ân: mỗi dòng gánh cùng 1 tỷ lệ – nhân viên thấy phần mình còn tính hoa hồng (Vinh 29/12)
+  const gRate = v.card_sale_type === 'gift' && v.card_paid > 0 && v.total > 0 ? v.card_paid / v.total : 0;
+  const giftBox = gRate ? `<div class="card" style="margin:10px 0 0;padding:8px 10px"><b class="small">Thẻ tri ân trừ ${money(v.card_paid)} = ${Math.round(gRate * 1000) / 10}% mỗi dịch vụ</b>
+    <div class="small muted">Phần thẻ trừ không tính hoa hồng, phần còn lại tính bình thường.</div>
+    ${v.items.map((i) => `<div class="stat-line small"><span>${esc(i.name)} · ${esc(i.staff_name || v.main_staff_name || '')}</span><span class="nowrap">${money(i.price)} − ${money(Math.round(i.price * gRate))} = <b>${money(i.price - Math.round(i.price * gRate))}</b></span></div>`).join('')}
+    ${isOwner() ? '<button class="btn sm" id="rcGift" style="margin-top:6px">Chia thẻ cho hóa đơn đi cùng</button>' : ''}</div>` : '';
+  openModal('Hóa đơn ' + v.code, html + dhBox + giftBox + `<div class="modal-foot"><button class="btn" id="rcPrint">🖨 In</button><button class="btn primary" id="rcCopy">📋 Copy gửi Zalo</button>
     ${v.customer_phone ? `<a class="btn" href="https://zalo.me/${esc(v.customer_phone)}" target="_blank" rel="noopener">Mở Zalo khách</a>` : ''}</div>`);
+  if ($('#rcGift')) $('#rcGift').onclick = () => giftSpread(v, () => showReceipt(id));
   $('#rcPrint').onclick = () => window.print();
   $('#rcCopy').onclick = () => copyText(text);
   $$('[data-dpe]').forEach((b) => (b.onclick = () => debtPayEdit(dh.find((x) => x.id === Number(b.dataset.dpe)), v, () => showReceipt(id))));
@@ -2074,7 +2148,8 @@ async function visitForm(v = {}, after) {
   const loadCards = async (customerId, pick) => {
     const own = customerId ? (await api('/cards?status=active&customer_id=' + customerId)).filter((c) => c.balance > 0 || c.id === v.card_id) : [];
     if (v.card_id && !own.some((c) => c.id === v.card_id) && !extraCards.some((c) => c.id === v.card_id)) {
-      const all = await api('/cards?status=active'); const c = all.find((x) => x.id === v.card_id); if (c) extraCards.push(c);
+      // Thẻ tri ân đã dùng (đóng) hoặc thẻ của người khác: vẫn lấy để sửa hóa đơn không làm mất phần trừ thẻ
+      const c = (await api('/cards?id=' + v.card_id))[0]; if (c) extraCards.push(c);
     }
     cards = [...own, ...extraCards.filter((c) => !own.some((o) => o.id === c.id))];
     const sel = pick || v.card_id;
@@ -2309,8 +2384,9 @@ async function visitForm(v = {}, after) {
       if (groupAfter) {
         // Thu chung ngay: phiếu này + những người đã tick
         try {
-          const r = await api('/pos/group-pay', { method: 'POST', body: { visit_ids: [saved.id, ...groupAfter.ids], method: groupAfter.method, given: groupAfter.given, tip: groupAfter.tip, lent: groupAfter.lent } });
-          toast(`Đã thu chung ${money(r.total)} (${groupAfter.method}) cho ${r.visits.length} người${r.tip ? ' · tip ' + money(r.tip) : ''}`); (after || route)();
+          const { ids, method, ...rest } = groupAfter;
+          const r = await api('/pos/group-pay', { method: 'POST', body: { visit_ids: [saved.id, ...ids], method, ...rest } });
+          toast(gpToast(r, method)); (after || route)();
         } catch (er) { toast('Đã lưu phiếu (chờ trả chung) nhưng chưa thu được: ' + er.message + '. Thu ở Thu ngân › 👨‍👩‍👧 Thanh toán chung'); }
       } else if (chainNext) {
         const n = chainNext; chainNext = null;
@@ -2334,9 +2410,11 @@ async function visitForm(v = {}, after) {
     try { data = await api('/pos/group-pay/today'); } catch (er) { return toast(er.message); }
     const me = () => Number(f.customer_id.value) || null;
     const inv = data.invoices.filter((x) => x.id !== v.id);
+    const gifts = await api('/pos/group-pay/gifts?customers=' + [me(), ...inv.map((x) => x.customer_id)].filter(Boolean).join(',')).catch(() => []);
+    if (v.card_id) gifts.length = 0; // phiếu này đã trừ thẻ → không chia thẻ khác
     const picked = new Set(inv.filter((x) => x.group_pay).map((x) => x.id));
     const row = (x) => `<label class="stat-line" style="cursor:pointer;align-items:center;gap:8px"><input type="checkbox" data-gpi="${x.id}" ${picked.has(x.id) ? 'checked' : ''} style="width:auto;margin:0"><span style="flex:1"><b>${esc(x.name)}</b>${x.relation ? ` <span class="badge">${esc(x.relation)}</span>` : ''}
-      <div class="small muted">${x.today ? '' : dmy(x.date) + ' · '}${esc(x.code)} · ${esc(x.services || '')}${x.group_pay ? ' · chờ trả chung' : ' · đang nợ'}</div></span><b>${money(x.left)}</b></label>`;
+      <div class="small muted">${x.today ? '' : dmy(x.date) + ' · '}${esc(x.code)} · ${esc(x.services || '')}${x.group_pay ? ' · chờ trả chung' : ' · đang nợ'}</div><div class="small" data-gps="${x.id}"></div></span><b>${money(x.left)}</b></label>`;
     const draw = () => {
       const ppl = data.people.filter((p) => !p.customer_id || p.customer_id !== me());
       const sel = inv.filter((x) => picked.has(x.id)).reduce((s, x) => s + x.left, 0);
@@ -2346,11 +2424,20 @@ async function visitForm(v = {}, after) {
           ${ppl.map((p) => `<div class="stat-line small"><span>${esc(p.time || '')} <b>${esc(p.name || '')}</b>${p.relation ? ' (' + esc(p.relation) + ')' : ''} · ${esc(p.service || '')} · ${esc(p.staff_name || '')}</span><button type="button" class="btn sm" data-gpap="${p.id}">📝 Lập phiếu</button></div>`).join('')}` : ''}
         <input id="gpQ" placeholder="🔍 Trả hộ khách khác: gõ tên / SĐT…" autocomplete="off" style="margin-top:6px"><div id="gpR"></div>
         <div class="stat-line" style="margin-top:6px"><span>Phiếu này <b>${money(due)}</b>${sel ? ' + người khác <b>' + money(sel) + '</b>' : ''}</span><b style="font-size:18px">Tổng ${money(due + sel)}</b></div>
-        <div class="form-grid" style="margin:4px 0 0"><div><label>Khách đưa <span class="small muted">(trống = đủ, dư → tip)</span></label><input type="number" id="gpGiven" min="0" step="1000"></div><div><label>Tip chung thêm</label><input type="number" id="gpTip" min="0" step="1000"></div>
+        <div class="small" id="gpGiftH"></div>
+        <div class="form-grid" style="margin:4px 0 0">${gpExtraHtml(gifts)}<div><label>Khách đưa <span class="small muted">(trống = đủ, dư → tip)</span></label><input type="number" id="gpGiven" min="0" step="1000"></div><div><label>Tip chung thêm</label><input type="number" id="gpTip" min="0" step="1000"></div>
           <div><label>🔁 Khách mượn tiền mặt</label><input type="number" id="gpLent" min="0" step="1000" placeholder="CK gộp cả số mượn"></div></div>
         <div class="row" style="gap:6px;margin-top:8px;flex-wrap:wrap">${S.settings.payment_methods.slice(0, 3).map((m) => `<button type="button" class="btn primary" data-gpm="${esc(m)}">${payIcon(m)} Thu chung ${esc(payShort(m))}</button>`).join('')}
           <button type="button" class="btn" id="gpLater">⏳ Để người nhà trả</button></div></div>`;
       $$('[data-gpi]', box).forEach((c) => (c.onchange = () => { c.checked ? picked.add(Number(c.dataset.gpi)) : picked.delete(Number(c.dataset.gpi)); draw(); }));
+      const giftUpd = () => {
+        const mine = { id: v.id || 0, total: due, left: due, today: true };
+        const sp = gpGiftSplit(box, gifts, [mine, ...inv.filter((x) => picked.has(x.id))]);
+        inv.forEach((x) => { const e = $(`[data-gps="${x.id}"]`, box), sh = sp.by.get(x.id); if (e) e.innerHTML = sh ? `Thẻ trừ ${money(sh)} · còn tính <b>${money(x.left - sh)}</b>` : ''; });
+        const my = sp.by.get(mine.id);
+        $('#gpGiftH').innerHTML = sp.gift ? `Thẻ tri ân trừ <b>${money(sp.gift)}</b> cho cả nhóm · phiếu này trừ ${money(my || 0)} · còn phải thu <b>${money(due + sel - sp.gift)}</b>` : '';
+      };
+      $$('[data-gpx]', box).forEach((c) => (c.oninput = c.onchange = giftUpd)); giftUpd();
       let t;
       $('#gpQ').oninput = () => { clearTimeout(t); t = setTimeout(async () => {
         const q = $('#gpQ').value.trim(); if (q.length < 2) { $('#gpR').innerHTML = ''; return; }
@@ -2363,7 +2450,7 @@ async function visitForm(v = {}, after) {
           draw();
         }));
       }, 250); };
-      $$('[data-gpm]', box).forEach((b) => (b.onclick = () => { f.group_pay.value = 1; groupAfter = { ids: [...picked], method: b.dataset.gpm, given: $('#gpGiven').value, tip: $('#gpTip').value, lent: $('#gpLent').value }; f.requestSubmit(); }));
+      $$('[data-gpm]', box).forEach((b) => (b.onclick = () => { f.group_pay.value = 1; groupAfter = { ids: [...picked], method: b.dataset.gpm, given: $('#gpGiven').value, tip: $('#gpTip').value, lent: $('#gpLent').value, ...gpExtraBody(box) }; f.requestSubmit(); }));
       // Lập phiếu người tiếp theo: lưu phiếu này (chờ trả chung) rồi mở phiếu người kia, khung Thanh toán chung mở sẵn
       const chainTo = (next) => { f.group_pay.value = 1; groupAfter = null; chainNext = next; f.requestSubmit(); };
       $$('[data-gpap]', box).forEach((b) => (b.onclick = () => { const p = data.people.find((x) => x.id === Number(b.dataset.gpap)); chainTo({ appt: p }); }));

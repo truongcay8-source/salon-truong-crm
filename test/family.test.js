@@ -1556,3 +1556,53 @@ test('Sửa đầu phiếu nhập: thêm NCC + số phiếu + CK cả phiếu �
   const g = await o.del('/purchase-pays/' + pay.id);
   assert.equal(g.status, 200); assert.equal(g.data.owe, 1215000); assert.equal(g.data.status, 'unpaid'); assert.equal(g.data.due_date, '2026-10-05');
 });
+
+test('Thẻ tri ân dùng chung (Long gà): chia theo tỷ lệ giá mọi dịch vụ, không dồn 1 thợ; tip riêng; Lãnh đạo chia lại hóa đơn đã thu', () => {
+  const L = require('../server/logic'); const G = require('../server/grouppay'); const GS = require('../server/giftspread');
+  const owner = db.prepare("SELECT * FROM users WHERE role='owner' ORDER BY id").get();
+  const st = db.prepare("SELECT id FROM users WHERE role<>'owner' AND active=1 ORDER BY id LIMIT 3").all().map((x) => x.id);
+  const svc = db.prepare('SELECT * FROM services WHERE active=1 ORDER BY id').get();
+  const td = L.today();
+  const mk = (n) => db.prepare('INSERT INTO customers(code,name) VALUES (?,?)').run('KHLG' + n, 'Long gà ' + n).lastInsertRowid;
+  const mkCard = (cust, code) => db.prepare("INSERT INTO cards(code,customer_id,name,price,value,sold_at,sale_type,status) VALUES (?,?,'Thẻ tri ân 1Tr',0,1000000,?,'gift','active')").run(code, cust, td).lastInsertRowid;
+  assert.deepEqual(GS.prorate(1000000, [685000, 160000, 60000, 80000, 190000]).reduce((s, x) => s + x, 0), 1000000);
+
+  // 1) Thu chung: con cắt 685k (thợ 1), bố gội/rửa mặt/massage (thợ 2) + 190k (thợ 3), thẻ 1tr của con
+  const son = mk(1), dad = mk(2);
+  const card = mkCard(son, 'TRIAN-LG1');
+  const a = L.saveVisit({ customer_id: son, date: td, time: '10:30', main_staff_id: st[0], items: [{ service_id: svc.id, price: 685000 }], group_pay: 1 }, owner);
+  const b = L.saveVisit({ customer_id: dad, date: td, time: '10:30', main_staff_id: st[1], items: [
+    { service_id: svc.id, name: 'Gội đen', price: 160000 }, { service_id: svc.id, name: 'Rửa mặt', price: 60000 }, { service_id: svc.id, name: 'Massage', price: 80000 },
+    { service_id: svc.id, name: 'DV Thoại', price: 190000, staff_id: st[2] }], group_pay: 1 }, owner);
+  assert.deepEqual(GS.giftsFor([son, dad]).map((c) => c.id), [card]);
+  const r = G.pay({ visit_ids: [a, b], method: 'Chuyển khoản', given: 500000, gift_card_id: card, tip_private: 325000, tip_private_to: st[0] }, owner);
+  assert.equal(r.gift.amount, 1000000); assert.equal(r.total, 175000); assert.equal(r.tip, 0); assert.equal(r.tip_private, 325000);
+  const va = db.prepare('SELECT * FROM visits WHERE id=?').get(a), vb = db.prepare('SELECT * FROM visits WHERE id=?').get(b);
+  assert.equal(va.card_paid + vb.card_paid, 1000000);
+  assert.equal(va.card_paid, 582979); assert.equal(va.cash_paid, 102021);
+  assert.equal(vb.cash_paid, 72979); assert.equal(va.debt + vb.debt, 0);
+  assert.equal(va.tip_private, 325000); assert.equal(va.tip_private_to, st[0]);
+  assert.equal(L.cardBalance(card), 0);
+  assert.equal(db.prepare('SELECT status FROM cards WHERE id=?').get(card).status, 'closed');
+
+  // 2) Đã thu kiểu cũ: thẻ trừ hết 685k vào hóa đơn con (dư 315k bỏ), bố trả 175k CK + 315k ghi nợ → Lãnh đạo chia lại
+  const son2 = mk(3), dad2 = mk(4);
+  const card2 = mkCard(son2, 'TRIAN-LG2');
+  const c = L.saveVisit({ customer_id: son2, date: td, time: '11:00', main_staff_id: st[0], items: [{ service_id: svc.id, price: 685000 }], card_id: card2 }, owner);
+  const d = L.saveVisit({ customer_id: dad2, date: td, time: '11:00', main_staff_id: st[1], items: [{ service_id: svc.id, price: 490000 }], payment_method: 'Chuyển khoản', debt: 315000 }, owner);
+  assert.equal(db.prepare('SELECT card_paid FROM visits WHERE id=?').get(c).card_paid, 685000);
+  assert.equal(L.cardBalance(card2), 0);
+  const p = GS.plan(card2, [c, d]);
+  assert.equal(p.gift, 1000000); assert.equal(p.pay, 175000);
+  GS.apply(card2, [c, d], owner);
+  const vc = db.prepare('SELECT * FROM visits WHERE id=?').get(c), vd = db.prepare('SELECT * FROM visits WHERE id=?').get(d);
+  assert.equal(vc.card_paid, 582979); assert.equal(vd.card_paid, 417021);
+  assert.equal(vc.cash_paid + vd.cash_paid, 175000, 'tiền thật vẫn 175k');
+  assert.equal(vc.payment_method, 'Chuyển khoản'); assert.equal(vd.debt, 0); assert.equal(vc.debt, 0);
+  assert.equal(L.cardBalance(card2), 0);
+  // Sửa lại hóa đơn bố (Lãnh đạo) vẫn giữ phần trừ thẻ
+  L.saveVisit({ customer_id: dad2, date: td, time: '11:00', main_staff_id: st[1], items: [{ service_id: svc.id, price: 490000 }], card_id: card2, card_paid: vd.card_paid, payment_method: 'Chuyển khoản' }, owner, db.prepare("SELECT * FROM visits WHERE id=?").get(d));
+  assert.equal(db.prepare('SELECT card_paid FROM visits WHERE id=?').get(d).card_paid, 417021);
+  assert.equal(L.cardBalance(card2), 0);
+  for (const id of [a, b, c, d]) db.prepare("UPDATE visits SET status='deleted' WHERE id=?").run(id);
+});

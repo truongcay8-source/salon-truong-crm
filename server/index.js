@@ -665,6 +665,12 @@ app.get('/api/visits', (req, res) => {
     return v;
   }));
 });
+// Thẻ tri ân dùng chung cho nhiều hóa đơn cùng ngày: chia theo tỷ lệ giá (Lãnh đạo sửa hóa đơn đã thu)
+app.get('/api/gift-spread/same-day/:id', OWNER, (req, res) => res.json(require('./giftspread').sameDay(int(req.params.id))));
+app.post('/api/gift-spread', OWNER, (req, res) => {
+  const G = require('./giftspread'); const b = req.body || {};
+  res.json(b.dry ? G.plan(int(b.card_id), b.visit_ids) : G.apply(int(b.card_id), b.visit_ids, req.user));
+});
 // Hóa đơn nghi trùng: cùng khách, cùng ngày, cùng 1 dịch vụ hóa chất nằm ở 2 hóa đơn
 app.get('/api/visits/suspects', OWNER, (req, res) => {
   const from = L.isDate(req.query.from) ? req.query.from : '2000-01-01';
@@ -900,6 +906,7 @@ app.get('/api/cards', (req, res) => {
   const params = [];
   let where = '1=1';
   if (req.query.customer_id) { where += ' AND cd.customer_id=?'; params.push(int(req.query.customer_id)); }
+  if (req.query.id) { where += ' AND cd.id=?'; params.push(int(req.query.id)); }
   if (req.query.status) { where += ' AND cd.status=?'; params.push(String(req.query.status)); }
   if (req.query.q) { const q = String(req.query.q).trim(); where += " AND cd.sale_type='gift' AND (UPPER(cd.code)=UPPER(?) OR c.phone=?)"; params.push(q, L.normPhone(q)); }
   const rows = db.prepare(`SELECT cd.*, c.name customer_name, c.code customer_code, c.phone, u.full_name seller_name, k.full_name consultant_name
