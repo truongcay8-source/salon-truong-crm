@@ -161,6 +161,7 @@ function mount(app, { OWNER }) {
   app.get('/api/pos/group-pay/today', (req, res) => { const G = require('./grouppay'); res.json({ invoices: G.candidates(req.user), people: G.todayPeople() }); });
   app.get('/api/pos/group-pay/customer/:id', (req, res) => res.json(require('./grouppay').openFor(int(req.params.id))));
   app.post('/api/pos/group-pay', (req, res) => res.json(require('./grouppay').pay(req.body || {}, req.user)));
+  app.get('/api/pos/group-pay/gifts', (req, res) => res.json(require('./giftspread').giftsFor(String(req.query.customers || '').split(','))));
   // Đổi tiền: khách CK/thẻ lấy tiền mặt (ai cũng ghi được); xóa ghi nhầm: Lãnh đạo hoặc người ghi trong ngày
   app.post('/api/pos/swap', (req, res) => {
     const b = req.body || {};

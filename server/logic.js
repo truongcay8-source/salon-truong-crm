@@ -401,7 +401,7 @@ function sameDayDupService(customerId, date, items, exceptId) {
 }
 function getVisit(id) {
   const v = db.prepare(`SELECT v.*, c.name customer_name, c.code customer_code, c.phone customer_phone,
-      m.full_name main_staff_name, a.full_name assistant_name, cd.code card_code
+      m.full_name main_staff_name, a.full_name assistant_name, cd.code card_code, cd.sale_type card_sale_type
     FROM visits v LEFT JOIN customers c ON c.id=v.customer_id LEFT JOIN users m ON m.id=v.main_staff_id
     LEFT JOIN users a ON a.id=v.assistant_id LEFT JOIN cards cd ON cd.id=v.card_id WHERE v.id=?`).get(id);
   if (!v) return null;
