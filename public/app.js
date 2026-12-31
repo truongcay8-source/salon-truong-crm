@@ -1227,7 +1227,7 @@ function sheetDay(sc, cols) {
   const ids = new Set(cols.map((c) => c.id));
   const slot = (t) => t - (t % 30);
   const times = [...sc.appointments.map((a) => toMin(a.time)), ...sc.visits.map((v) => toMin(v.time))].filter((x) => x != null);
-  const start = Math.min(9 * 60, ...times.map(slot)), end = Math.max(20 * 60 + 30, ...times);
+  const start = Math.min(DAY_START, ...times.map(slot)), end = Math.max(DAY_END - 30, ...times);
   const offOf = (uid, t) => sc.offs.find((o) => o.user_id === uid && o.status === 'approved' && (!o.from_time || (t + 30 > toMin(o.from_time) && t < toMin(o.to_time))));
   const helps = sc.helps || [];
   const n = sc.appointments.filter(live).length + sc.visits.length;
@@ -1355,9 +1355,10 @@ const matOptions = (kind, sel) => {
   const groups = [...new Set(list.map((m) => m.grp || 'Khác'))];
   return groups.map((g) => `<optgroup label="${esc(g)}">${list.filter((m) => (m.grp || 'Khác') === g).map((m) => `<option value="${m.id}" ${m.id === sel ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</optgroup>`).join('');
 };
-// Vinh 31/12: chọn nhanh thời lượng (khách nam 45', nữ 60'; hóa chất 120' là giả định, sửa được ở ô số)
-const DUR_PICK = [[45, 'Nam 45\''], [60, 'Nữ 60\''], [90, '90\''], [120, 'Hóa chất 120\'']];
-const DAY_START = 9 * 60, DAY_END = 21 * 60; // giờ mở – đóng cửa (giả định 9:00–21:00) để gợi ý giờ trống
+// Vinh 31/12: chọn nhanh thời lượng (khách nam 45', nữ 60', hóa chất từ 60' – dài hơn thì sửa ô số).
+// Thời lượng CHỈ để gợi ý giờ trống, không khóa giờ: nhân viên vẫn chèn khách khác vào được.
+const DUR_PICK = [[45, 'Nam 45\''], [60, 'Nữ 60\''], [90, '90\''], [120, '120\'']];
+const DAY_START = 9 * 60, DAY_END = 19 * 60; // Vinh 31/12: tiệm mở 9:00 – 19:00
 // Giờ còn trống của 1 thợ trong ngày cho lịch dài `dur` phút (bước 15'), bỏ lịch hủy + lịch đang sửa, tránh giờ nghỉ
 function freeStarts(sc, staffId, dur, skipId) {
   const busy = sc.appointments.filter((x) => x.staff_id === staffId && ['booked', 'arrived'].includes(x.status) && x.id !== skipId && toMin(x.time) != null)
@@ -1367,7 +1368,7 @@ function freeStarts(sc, staffId, dur, skipId) {
   for (let t = DAY_START; t + dur <= DAY_END; t += 15) if (!busy.some(([s0, e0]) => t < e0 && s0 < t + dur)) out.push(t);
   return { out, busy };
 }
-const SVC_MIN = { 'Cắt': 45, 'Gội & chăm sóc': 30, 'Hóa chất': 120, 'Bán sản phẩm': 0 }; // thời lượng gợi ý
+const SVC_MIN = { 'Cắt': 45, 'Gội & chăm sóc': 30, 'Hóa chất': 60, 'Bán sản phẩm': 0 }; // thời lượng gợi ý
 function apptForm(a = {}, after, onSaved) {
   const isEdit = !!a.id;
   openModal(isEdit ? 'Sửa lịch hẹn' : 'Đặt lịch hẹn', `<form id="af">${a.hint ? `<div class="small muted" style="margin-bottom:8px">${esc(a.hint)}</div>` : ''}<div class="form-grid">
@@ -1431,8 +1432,8 @@ function apptForm(a = {}, after, onSaved) {
     if (seq !== freeSeq || !sc) return;
     const { out, busy } = freeStarts(sc, sid, dur, a.id);
     const t0 = toMin(fTime.value), hit = t0 != null && busy.filter(([s0, e0]) => t0 < e0 && s0 < t0 + dur);
-    box.innerHTML = `<label>Giờ trống của ${esc(staffName(sid))} cho lịch ${dur}' <span class="muted small">(bấm để chọn)</span></label>
-      ${hit && hit.length ? `<div class="small" style="color:var(--bad);margin-bottom:4px">⚠ ${esc(fTime.value)}–${fromMin(t0 + dur)} chồng với ${hit.map(([s0, e0, x]) => x ? `${fromMin(s0)}–${fromMin(e0)} ${esc(x.name || 'khách')}` : 'giờ nghỉ').join(', ')}</div>` : t0 != null ? `<div class="small" style="color:var(--ok);margin-bottom:4px">✓ ${esc(fTime.value)}–${fromMin(t0 + dur)} còn trống</div>` : ''}
+    box.innerHTML = `<label>Giờ trống của ${esc(staffName(sid))} cho lịch ${dur}' <span class="muted small">(gợi ý, bấm để chọn – vẫn chèn giờ khác được)</span></label>
+      ${hit && hit.length ? `<div class="small" style="color:var(--bad);margin-bottom:4px">⚠ ${esc(fTime.value)}–${fromMin(t0 + dur)} chồng với ${hit.map(([s0, e0, x]) => x ? `${fromMin(s0)}–${fromMin(e0)} ${esc(x.name || 'khách')}` : 'giờ nghỉ').join(', ')} <span class="muted">– vẫn lưu được nếu chèn khách</span></div>` : t0 != null ? `<div class="small" style="color:var(--ok);margin-bottom:4px">✓ ${esc(fTime.value)}–${fromMin(t0 + dur)} còn trống</div>` : ''}
       <div class="free-t">${out.length ? out.map((t) => `<button type="button" class="chip${t === t0 ? ' on' : ''}" data-ft="${fromMin(t)}">${fromMin(t)}</button>`).join('') : '<span class="small muted">Hết giờ trống trong ngày</span>'}</div>`;
     $$('[data-ft]', box).forEach((b) => (b.onclick = () => { fTime.value = b.dataset.ft; drawFree(); }));
   }
