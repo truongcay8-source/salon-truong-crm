@@ -823,6 +823,30 @@ async function groupPay(onDone) {
     closeModal(); toast(gpToast(r, b.dataset.gpm)); onDone && onDone();
   })));
 }
+// Từng phiếu trong ngày để đối chiếu khi chốt ca (Vinh 31/12: ai cũng xem được của hôm nay). Gập mặc định cho gọn.
+function slipsHtml(sl) {
+  if (!sl) return '';
+  const pm = (parts) => Object.entries(parts).map(([m, a]) => `${esc(payShort(m))} ${money(a)}`).join(' + ');
+  const inv = sl.invoices.map((v) => {
+    const bits = [pm(v.parts)];
+    if (v.card_paid) bits.push('thẻ ' + money(v.card_paid));
+    if (v.tip) bits.push(`tip ${money(v.tip)}${v.tip_method ? ' ' + esc(payShort(v.tip_method)) : ''}`);
+    if (v.group_pay) bits.push('<span class="warn-t">chờ trả chung</span>');
+    else if (v.unpaid) bits.push(`<span style="color:var(--bad)">chưa trả ${money(v.unpaid)}</span>`);
+    if (v.debt) bits.push(`<span style="color:var(--bad)">nợ ${money(v.debt)}</span>`);
+    return `<div class="stat-line"><span>${esc(v.time || '')} <a href="#" data-slip="${v.id}">${esc(v.code)}</a> ${esc(v.name)}<div class="small muted">${bits.filter(Boolean).join(' · ')}</div></span><b>${money(v.total)}</b></div>`;
+  }).join('');
+  const sum = {};
+  const add = (m, a) => { if (m && a) sum[m] = (sum[m] || 0) + a; };
+  for (const v of sl.invoices) { if (v.unpaid || v.group_pay) continue; for (const [m, a] of Object.entries(v.parts)) add(m, a); if (v.tip && v.tip_method) add(v.tip_method, v.tip); }
+  for (const d of sl.debts) add(d.method, d.amount);
+  for (const c of sl.cards) add(c.method, c.price);
+  const other = sl.debts.map((d) => `<div class="stat-line"><span>Thu nợ ${esc(d.code)} ${esc(d.name)} <span class="small muted">${esc(payShort(d.method || ''))}</span></span><b>${money(d.amount)}</b></div>`).join('')
+    + sl.cards.map((c) => `<div class="stat-line"><span>Bán thẻ ${esc(c.code)} ${esc(c.name)} <span class="small muted">${esc(payShort(c.method || ''))}</span></span><b>${money(c.price)}</b></div>`).join('');
+  return `<details style="margin-top:8px"><summary><b>Từng phiếu trong ngày</b> <span class="small muted">(${sl.invoices.length} hóa đơn${sl.debts.length ? ', ' + sl.debts.length + ' thu nợ' : ''}${sl.cards.length ? ', ' + sl.cards.length + ' bán thẻ' : ''})</span></summary>
+    <div class="small" style="margin:6px 0">Tiền vào theo hình thức (gồm tip, thu nợ, bán thẻ): ${Object.entries(sum).map(([m, a]) => `<b>${esc(m)} ${money(a)}</b>`).join(' · ') || '0'}</div>
+    ${inv || '<div class="small muted">Chưa có hóa đơn</div>'}${other}</details>`;
+}
 VIEWS.pos = async (main) => {
   const date = isOwner() && S.params.date ? S.params.date : S.today;
   const r = await api('/pos' + (date !== S.today ? '?date=' + date : ''));
@@ -840,7 +864,14 @@ VIEWS.pos = async (main) => {
   </div>`;
   const col = (title, list, kind, empty) => `<div class="pos-col"><h3>${title} <span class="badge">${list.length}</span></h3>${list.map((a) => card(a, kind)).join('') || `<div class="small muted">${empty}</div>`}</div>`;
   const C = r.cash, T = r.totals;
-  const tot = T ? `<div class="card"><h3>💰 Tổng tiền ${dmy(date)} <span class="small muted">(chỉ bạn thấy)</span></h3><div class="grid kpis" style="margin:0">
+  // Nhân viên / quản lý: 1 thẻ gọn (TM · CK · tổng) để không đẩy bảng khách xuống trên điện thoại
+  const totStaff = T && !isOwner() ? `<div class="card"><h3>💰 Tiền hôm nay ${dmy(date)}</h3>
+      <div class="stat-line"><span>Tổng tiền thực thu <span class="small muted">(${T.visits} lượt)</span></span><b>${money(T.money_in)}</b></div>
+      ${Object.entries(T.by_method).filter(([, v]) => v).map(([k, v]) => `<div class="stat-line"><span>${esc(k)}</span><b>${money(v)}</b></div>`).join('')}
+      ${T.tips ? `<div class="stat-line"><span>Tip chung</span><b>${money(T.tips)}</b></div>` : ''}${T.card_sales ? `<div class="stat-line"><span>Bán thẻ</span><b>${money(T.card_sales)}</b></div>` : ''}
+      ${T.unpaid ? `<div class="stat-line"><span>Khách chưa trả</span><b style="color:var(--bad,#c0392b)">${money(T.unpaid)}</b></div>` : ''}
+      <div class="small muted">Tiền mặt trong két và từng phiếu ở cuối trang.</div></div>` : '';
+  const tot = T && !isOwner() ? totStaff : T ? `<div class="card"><h3>💰 Tổng tiền ${dmy(date)}</h3><div class="grid kpis" style="margin:0">
       <div class="kpi"><div class="l">Doanh số (${T.visits} lượt)</div><div class="v">${money(T.sales)}</div><div class="s">${T.paid_by_card ? 'trừ thẻ ' + money(T.paid_by_card) + (T.paid_by_gift ? ' (tri ân ' + money(T.paid_by_gift) + ')' : '') : ''}</div></div>
       <div class="kpi"><div class="l">Tiền thực thu</div><div class="v">${money(T.money_in)}</div><div class="s">${Object.entries(T.by_method).filter(([, v]) => v).map(([k, v]) => esc(k) + ' ' + money(v)).join(' · ')}${T.cash_lent ? `<br>🔁 Đổi tiền: CK/thẻ nhận thêm ${money(T.cash_lent)}, két đưa khách ${money(T.cash_lent)} (không tính doanh thu)` : ''}</div></div>
       <div class="kpi"><div class="l">Bán thẻ</div><div class="v">${money(T.card_sales)}</div><div class="s">tip ${money(T.tips)}</div></div>
@@ -868,21 +899,22 @@ VIEWS.pos = async (main) => {
       <div class="pos-col"><h3>✂️ Đang phục vụ <span class="badge">${r.serving.length + r.unpaid.filter((a) => a.group_pay).length}</span></h3>${r.unpaid.filter((a) => a.group_pay).map((a) => card(a, 'unpaid')).join('')}${r.serving.map((a) => card(a, 'serving')).join('') || (r.unpaid.some((a) => a.group_pay) ? '' : '<div class="small muted">Chưa có khách trong tiệm</div>')}</div>
       <div class="pos-col"><h3>✅ Đã thu <span class="badge">${r.paid.length}</span></h3>${r.unpaid.filter((a) => !a.group_pay).map((a) => card(a, 'unpaid')).join('')}${r.paid.slice().reverse().map((a) => card(a, 'paid')).join('') || (r.unpaid.some((a) => !a.group_pay) ? '' : '<div class="small muted">Chưa thu lượt nào</div>')}</div>
     </div>
-    ${isOwner() && C ? `<div class="card"><h3>💵 Tiền mặt trong két ${dmy(date)} (chỉ bạn thấy)</h3>
+    ${C ? `<div class="card" id="cashBox"><h3>💵 Tiền mặt trong két ${dmy(date)}</h3>
       <div class="stat-line"><span>Quỹ có sẵn đầu ngày${C.topup ? ' + nạp thêm' : ''}${C.float < C.target ? ` <span class="small warn-t">(hôm trước để lại thiếu ${money(C.target - C.float)})</span>` : ''}</span><b>${money(C.float + C.topup)}</b></div>
       <div class="stat-line"><span>+ Tiền mặt từ hóa đơn (${C.invoices} hóa đơn)</span><b>${money(C.visits)}</b></div>
       ${C.tips ? `<div class="stat-line"><span>+ Tip chung trả tiền mặt</span><b>${money(C.tips)}</b></div>` : ''}
       ${C.cards ? `<div class="stat-line"><span>+ Bán thẻ tiền mặt</span><b>${money(C.cards)}</b></div>` : ''}
       ${C.debts ? `<div class="stat-line"><span>+ Thu nợ tiền mặt</span><b>${money(C.debts)}</b></div>` : ''}
       <div class="stat-line"><span>− Chi lấy từ két${C.spent_rows.length ? ` <span class="small muted">${C.spent_rows.map((x) => esc(x.note || '') + ' ' + money(x.amount) + (x.by_name ? ' (' + esc(x.by_name) + ')' : '') + (x.status === 'pending' ? ' ⏳' : '')).join(' · ')}</span>` : ''}</span><b>${money(C.spent + C.reimb)}</b></div>
-      ${C.advances ? `<div class="stat-line"><span>− Ứng lương tiền mặt <span class="small muted">${C.advance_rows.map((x) => esc(x.name) + ' ' + money(x.amount)).join(' · ')}</span></span><b>${money(C.advances)}</b></div>` : ''}
+      ${C.advances ? `<div class="stat-line"><span>− Ứng lương tiền mặt <span class="small muted">${(C.advance_rows || []).map((x) => esc(x.name) + ' ' + money(x.amount)).join(' · ')}</span></span><b>${money(C.advances)}</b></div>` : ''}
       ${C.lent ? `<div class="stat-line"><span>− Đưa khách tiền mặt, khách đã CK lại (đổi tiền / mượn)${C.swap_rows.length ? ` <span class="small muted">${C.swap_rows.map((x) => esc(x.note || x.method) + ' ' + money(x.amount) + ` <a href="#" data-swdel="${x.id}" title="Xóa ghi nhầm">✕</a>`).join(' · ')}</span>` : ''}</span><b>${money(C.lent)}</b></div>` : ''}
-      <div class="stat-line"><span><b>Máy tính phải có</b></span><b>${money(C.total)}</b></div>
+      <div class="stat-line"><span><b>Phải có trong két</b></span><b>${money(C.total)}</b></div>
       <div class="stat-line"><span>→ Để lại quỹ cho hôm sau</span><b>${money(C.keep)}</b></div>${C.short ? `<div class="small warn-t">Tiền mặt hôm nay chưa đủ ${money(C.target)} → quỹ hôm sau thiếu ${money(C.short)}, bấm Nạp quỹ nếu muốn bù.</div>` : ''}
       <div class="stat-line"><span><b>→ Nộp anh</b></span><b>${money(C.handover)}</b></div>
-      ${r.closes.map((k) => `<div class="stat-line"><span>Kết ca ${esc(k.created_at.slice(11, 16))} · ${esc(k.user_name || '')}${k.note ? ` <span class="small muted">${esc(k.note)}</span>` : ''}</span><b>đếm ${money(k.counted)} · <span style="color:${k.diff ? 'var(--bad,#c0392b)' : 'var(--ok,#1e8449)'}">${k.diff ? (k.diff > 0 ? 'thừa ' : 'thiếu ') + money(Math.abs(k.diff)) : 'khớp'}</span></b></div>`).join('') || '<div class="small muted">Chưa ai kết ca hôm nay.</div>'}
-      <div class="small muted" style="margin-top:6px">1 két: quỹ ${money(C.float)} nằm sẵn trong két, chi lặt vặt lấy từ két và bấm <b>− Chi tiền</b>. Không gồm tip riêng đã đưa thợ. Người kết ca không thấy số máy tính (đếm mù) nên không "đếm cho khớp" được.</div>
-      <div class="row" style="margin-top:8px"><button class="btn sm" id="hist">Lịch sử kết ca 30 ngày</button></div></div>`
+      ${!isOwner() ? (r.closes.length ? `<div class="small muted">Đã kết ca: ${r.closes.map((k) => esc(k.created_at.slice(11, 16)) + ' · ' + esc(k.user_name || '')).join('; ')}</div>` : '') : r.closes.map((k) => `<div class="stat-line"><span>Kết ca ${esc(k.created_at.slice(11, 16))} · ${esc(k.user_name || '')}${k.note ? ` <span class="small muted">${esc(k.note)}</span>` : ''}</span><b>đếm ${money(k.counted)} · <span style="color:${k.diff ? 'var(--bad,#c0392b)' : 'var(--ok,#1e8449)'}">${k.diff ? (k.diff > 0 ? 'thừa ' : 'thiếu ') + money(Math.abs(k.diff)) : 'khớp'}</span></b></div>`).join('') || '<div class="small muted">Chưa ai kết ca hôm nay.</div>'}
+      <div class="small muted" style="margin-top:6px">1 két: quỹ ${money(C.float)} nằm sẵn trong két, chi lặt vặt lấy từ két và bấm <b>− Chi tiền</b>. Không gồm tip riêng đã đưa thợ. Đếm tiền thật trong két rồi bấm <b>Kết ca</b>, nhập đúng số đếm được (kể cả khi lệch).</div>
+      ${slipsHtml(r.slips)}
+      ${isOwner() ? '<div class="row" style="margin-top:8px"><button class="btn sm" id="hist">Lịch sử kết ca 30 ngày</button></div>' : ''}</div>`
     : r.closes.length ? `<div class="card small">Hôm nay đã kết ca: ${r.closes.map((k) => esc(k.created_at.slice(11, 16)) + ' · ' + esc(k.user_name || '')).join('; ')}</div>` : ''}`;
   const reload = () => VIEWS.pos(main);
   const all = r.waiting.concat(r.serving);
@@ -947,6 +979,7 @@ VIEWS.pos = async (main) => {
         <div class="modal-foot"><button class="btn primary" onclick="closeModal()">Xong</button></div>`); reload();
     }); };
   };
+  $$('[data-slip]', main).forEach((a) => (a.onclick = (e) => { e.preventDefault(); showReceipt(Number(a.dataset.slip)); }));
   if ($('#hist')) $('#hist').onclick = async () => {
     const rows = await api('/pos/closes');
     openModal('Lịch sử kết ca 30 ngày', `<div class="table-wrap"><table><thead><tr><th>Ngày</th><th>Giờ</th><th>Người kết</th><th class="num">Máy tính</th><th class="num">Đếm được</th><th class="num">Lệch</th><th>Ghi chú</th></tr></thead><tbody>
