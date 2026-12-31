@@ -606,3 +606,35 @@ table.iss td{vertical-align:top}
   .sheet .ev .mny { white-space: normal; }
   .sheet .ev .svc { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 }
+/* Ô lịch 1 dòng ngang như trang tính (Vinh 31/12): không xuống dòng, chữ dài cắt "…", bấm xem đủ */
+.sheet .ev, .sheet .ev .l1, .sheet .ev .svc, .sheet .ev .mny { white-space: nowrap; }
+.sheet .ev { display: block; overflow: hidden; text-overflow: ellipsis; -webkit-line-clamp: unset; padding: 1px 5px; margin-bottom: 1px; line-height: 1.35; border-radius: 3px; }
+.sheet .ev .l1, .sheet .ev .svc, .sheet .ev .mny { display: inline; font-size: inherit; overflow: visible; -webkit-line-clamp: unset; }
+.sheet .ev .svc::before, .sheet .ev .mny::before { content: " · "; opacity: .6; }
+.sched.sheet td { height: 24px; padding: 1px 2px; }
+.ev-detail { padding: 8px 10px; border-radius: 8px; margin-bottom: 8px; background: var(--surface-2); font-size: 14px; }
+@media (max-width: 640px) {
+  .sheet .ev { font-size: 11px; padding: 1px 3px; display: block; }
+  .sheet .ev .l1, .sheet .ev .mny { display: inline; -webkit-line-clamp: unset; }
+  .sheet .ev .svc { display: none; }
+  .sheet .ev .mny { font-size: inherit; white-space: nowrap; }
+  .sheet .ev .mny .tip { display: none; }
+  .sched.sheet td { height: 21px; }
+}
+.sheet .ev:not(.cancelled):not(.noshow) { display: flex; gap: 4px; align-items: baseline; }
+.sheet .ev .l1 { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sheet .ev .svc { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sheet .ev .mny { flex: none; margin-left: auto; }
+.sheet .ev .svc::before, .sheet .ev .mny::before { content: none; }
+@media (max-width: 640px) {
+  .sheet .ev:not(.cancelled):not(.noshow) { display: flex; gap: 2px; }
+  .sheet .ev .l1 { flex: 1 1 auto; display: block; }
+  .sheet .ev .mny { display: block; }
+  .sheet .ev .tm-slot { display: none; }
+}
+.sheet table { table-layout: fixed; width: 100%; }
+.sched.sheet th, .sched.sheet td { min-width: 0; overflow: hidden; }
+.sheet .ev .l1 { flex: 1 1 auto; min-width: 2.5em; }
+.sheet .ev .mny { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 640px) { .sheet .ev .mny .debt { display: none; } }
+@media (max-width: 640px) { .sheet .ev .mny { flex: none; overflow: visible; } }

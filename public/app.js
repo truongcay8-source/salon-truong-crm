@@ -1252,11 +1252,13 @@ function sheetShell() {
 const payCls = (tag, note) => tag === 'debt' || (!tag && note === 'Chưa thanh toán') ? ' pay-debt' : tag === 'ck' || (!tag && /khoản/i.test(note || '')) ? ' pay-ck' : tag === 'cash' ? ' pay-cash' : '';
 // Dòng tiền trên ô: "685k +tip 50k", nợ thì ghi "nợ 200k"
 const evMny = (total, tip, debt) => total == null ? '' : `<div class="small mny"><b>${kMoney(total)}</b>${tip ? ` <span class="tip">+tip ${kMoney(tip)}</span>` : ''}${debt > 0 ? ` <span class="debt">nợ ${kMoney(debt)}</span>` : ''}</div>`;
+// Ô kiểu trang tính (Vinh 31/12): mỗi lịch 1 dòng ngang, chữ dài thì cắt "…", bấm vào xem đủ
+const evTitle = (a, svc, paid) => [`${a.time} ${a.name}`, svc, paid && a.visit_total != null ? `${money(a.visit_total)}${a.visit_tip ? ' + tip ' + money(a.visit_tip) : ''}${a.visit_debt > 0 ? ' · nợ ' + money(a.visit_debt) : ''}` : '', a.overlap ? 'Trùng giờ với: ' + a.overlap.join(', ') : ''].filter(Boolean).join('\n');
 const evAppt = (a) => {
   const dead = ['cancelled', 'noshow'].includes(a.status);
   const paid = a.visit_id && a.v_live;
   const svc = paid ? a.visit_services_staff || a.visit_services : a.service;
-  return `<div class="ev ${a.status}${a.overlap ? ' clash' : ''}${dead ? '' : payCls(paid ? a.pay_tag : null, a.pay_note)}" data-ap="${a.id}" title="${dead ? 'Lịch đã hủy – bấm để đặt khách khác vào giờ này' : a.overlap ? 'Trùng giờ với: ' + esc(a.overlap.join(', ')) : ''}"><div class="l1">${a.overlap ? '<span class="clash-i">⚠<span class="hide-m"> trùng giờ</span></span> ' : ''}<b>${esc(a.time)}</b>${!dead ? `<span class="hide-m small">–${fromMin(toMin(a.time) + Math.max(15, Number(a.duration) || 60))}</span>` : ''} ${esc(a.name)}${a.grp ? ' <span title="Đi cùng người nhà">👨‍👩‍👧</span>' : ''}</div>${!dead && svc ? `<div class="small svc">${esc(svc)}</div>` : ''}${!dead && paid ? evMny(a.visit_total, a.visit_tip, a.visit_debt) : ''}${evMoney(a)}</div>`;
+  return `<div class="ev ${a.status}${a.overlap ? ' clash' : ''}${dead ? '' : payCls(paid ? a.pay_tag : null, a.pay_note)}" data-ap="${a.id}" title="${esc(dead ? 'Lịch đã hủy – bấm để đặt khách khác vào giờ này' : evTitle(a, svc, paid))}"><div class="l1">${a.overlap ? '<span class="clash-i">⚠<span class="hide-m"> trùng giờ</span></span> ' : ''}<b class="${/:(00|30)$/.test(a.time || '') ? 'tm-slot' : ''}">${esc(a.time)}</b>${!dead ? `<span class="hide-m small">–${fromMin(toMin(a.time) + Math.max(15, Number(a.duration) || 60))}</span>` : ''} ${esc(a.name)}${a.grp ? ' <span title="Đi cùng người nhà">👨‍👩‍👧</span>' : ''}</div>${!dead && svc ? `<div class="small svc">${esc(svc)}</div>` : ''}${!dead && paid ? evMny(a.visit_total, a.visit_tip, a.visit_debt) : ''}</div>`;
 };
 const evVisit = (v, t) => `<div class="ev done${payCls(v.pay_tag)}" data-vv="${v.customer_id}"><div class="l1"><b>✓${t ? ' ' + esc(v.time || '') : ''}</b> ${esc(v.customer_name)}</div><div class="small svc">${esc(v.services_staff || v.services || '')}</div>${evMny(v.total, v.tip_all, v.debt)}</div>`;
 const evHelp = (h) => `<div class="ev help" data-vv="${h.customer_id}" title="Dòng dịch vụ trong phiếu của ${esc(staffName(h.main_staff_id))} – tiền tính ở phiếu đó"><b>↪ ${esc(h.time || '')}</b> ${esc(h.customer_name)}<div class="small svc">${esc(h.lines.join(' + '))} · phiếu ${esc(staffName(h.main_staff_id))}</div></div>`;
@@ -1360,7 +1362,8 @@ async function mountSheet(box, date) {
       if (!a) return;
       // Lịch đã hủy: bấm vào là đặt khách khác vào đúng giờ + thợ đó
       if (['cancelled', 'noshow'].includes(a.status)) return apptForm({ date: day, time: a.time, staff_id: a.staff_id || null, hint: `Giờ này lịch ${a.name} đã hủy – đặt khách khác vào chỗ trống.` }, refresh);
-      openModal(`${a.time} · ${a.name}`, `<div id="oneAp">${apptList([a])}</div><div class="modal-foot"><button class="btn" id="apMore">+ Đặt thêm khách ${esc(a.time)}${a.staff_id ? ' · ' + esc(staffName(a.staff_id)) : ''}</button></div>`);
+      const paidInfo = a.visit_id && a.v_live ? `<div class="ev-detail${payCls(a.pay_tag)}">${esc(a.visit_services_staff || a.visit_services || '')}${a.visit_total != null ? `<div><b>${money(a.visit_total)}</b>${a.visit_tip ? ` · tip ${money(a.visit_tip)}` : ''}${a.visit_debt > 0 ? ` · <b>nợ ${money(a.visit_debt)}</b>` : ''} · ${a.pay_tag === 'ck' ? 'Chuyển khoản' : a.pay_tag === 'debt' ? 'Còn nợ' : 'Tiền mặt'}</div>` : ''}</div>` : '';
+      openModal(`${a.time} · ${a.name}`, `${paidInfo}<div id="oneAp">${apptList([a])}</div><div class="modal-foot"><button class="btn" id="apMore">+ Đặt thêm khách ${esc(a.time)}${a.staff_id ? ' · ' + esc(staffName(a.staff_id)) : ''}</button></div>`);
       bindApptList($('#oneAp'), () => { closeModal(); refresh(); }, [a]);
       $('#apMore').onclick = () => apptForm({ date: day, time: a.time, staff_id: a.staff_id || null }, refresh);
       return;
