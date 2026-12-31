@@ -1140,10 +1140,10 @@ VIEWS.appointments = async (main) => {
   const reload = () => VIEWS.appointments(main);
   const set = (p) => go('appointments', { date, ...(mine ? { mine: '1' } : {}), ...(mode !== 'grid' ? { view: mode } : {}), ...p });
   const top = header('Lịch hẹn', `${wday(date)} ${dmy(date)}`, `<button class="btn primary" id="newAppt">+ Đặt lịch</button>`) +
-    `<div class="card"><div class="row"><button class="btn sm" id="prev">‹</button><input type="date" id="d" value="${date}" style="width:auto"><button class="btn sm" id="next">›</button>
+    `<div class="card appt-ctl"><div class="row"><button class="btn sm" id="prev">‹</button><input type="date" id="d" value="${date}" style="width:auto"><button class="btn sm" id="next">›</button>
     <button class="btn sm" id="tod">Hôm nay</button><span class="spacer"></span>
-    <button class="btn sm ${mine ? 'primary' : ''}" id="mine">${mine ? '✓ ' : ''}Lịch của tôi</button>
-    <button class="btn sm" id="mode">${mode === 'grid' ? '☰ Danh sách' : '▦ Bảng giờ'}</button></div></div>`;
+    <button class="btn sm ${mine ? 'primary' : ''}" id="mine">${mine ? '✓ ' : ''}<span class="hide-m">Lịch </span>của tôi</button>
+    <button class="btn sm" id="mode">${mode === 'grid' ? '☰<span class="hide-m"> Danh sách</span>' : '▦<span class="hide-m"> Bảng giờ</span>'}</button></div></div>`;
   let body;
   if (mode === 'list' || mine) {
     // Danh sách 7 ngày (lịch của tôi) hoặc danh sách trong ngày
@@ -1156,27 +1156,16 @@ VIEWS.appointments = async (main) => {
     bindApptList(main, reload, rows);
     $$('[data-dmv]', main).forEach((a) => (a.onclick = async (e) => { e.preventDefault(); visitForm(await api('/visits/' + a.dataset.dmv), reload); }));
   } else {
-    const sc = await api('/schedule?date=' + date);
-    main.innerHTML = top + daySum(sc.appointments, sc.visits, sc.money) + `<div class="card grid-card">${scheduleGrid(sc)}</div>
-      <div class="small muted" style="margin:0 4px 12px">Bấm ô trống để đặt lịch · bấm lịch để Sửa / Hủy. Tính tiền ở 🧾 Thu ngân. <span class="chip-k brand">Đã đặt</span> <span class="chip-k warn">Đã đến</span> <span class="chip-k ok">Đã làm</span> <span class="chip-k help">↪ Làm/phụ trong phiếu người khác</span> <span class="chip-k off">Nghỉ</span></div>`;
-    $$('[data-slot]', main).forEach((td) => (td.onclick = (e) => {
-      if (e.target.closest('[data-ap],[data-vv]')) return;
-      const [time, staff] = td.dataset.slot.split('|');
-      apptForm({ date, time, staff_id: Number(staff) || null }, reload);
-    }));
-    $$('[data-ap]', main).forEach((el) => (el.onclick = () => {
-      const a = sc.appointments.find((x) => x.id === Number(el.dataset.ap));
-      openModal(`${a.time} · ${a.name}`, `<div id="oneAp">${apptList([a])}</div>`);
-      bindApptList($('#oneAp'), () => { closeModal(); reload(); }, [a]);
-    }));
-    $$('[data-vv]', main).forEach((el) => (el.onclick = () => custQuick(Number(el.dataset.vv)).catch((er) => toast(er.message))));
-    $$('[data-dmv]', main).forEach((a) => (a.onclick = async (e) => { e.preventDefault(); visitForm(await api('/visits/' + a.dataset.dmv), reload); }));
+    // Vinh 31/12: bảng giờ kéo dọc liên tục qua các ngày như sổ Google Sheet, iPhone thấy đủ cột 4 thợ
+    main.innerHTML = top + `<div class="small muted sheet-legend">Bấm ô trống hoặc lịch <s>đã hủy</s> để đặt khách<span class="hide-m"> · bấm lịch để Sửa / Hủy · vuốt lên/xuống xem ngày khác</span>. <span class="chip-k brand">Đã đặt</span> <span class="chip-k warn">Đã đến</span> <span class="chip-k ok">Đã làm</span> <span class="chip-k help">↪ Làm/phụ phiếu khác</span> <span class="chip-k off">Nghỉ</span></div>
+      <div class="card grid-card">${sheetShell()}</div>`;
+    await mountSheet($('#sheet', main), date);
   }
   $('#prev').onclick = () => set({ date: addDays(date, -1) }); $('#next').onclick = () => set({ date: addDays(date, 1) });
   $('#tod').onclick = () => set({ date: S.today }); $('#d').onchange = (e) => set({ date: e.target.value });
   $('#mine').onclick = () => go('appointments', { date, ...(mine ? {} : { mine: '1' }) });
   $('#mode').onclick = () => go('appointments', { date, ...(mode === 'grid' ? { view: 'list' } : {}) });
-  $('#newAppt').onclick = () => apptForm({ date }, reload);
+  if (!$('#sheet', main)) $('#newAppt').onclick = () => apptForm({ date }, reload);
 };
 function visitChipLine(v) {
   return `<div class="list-item"><div class="time-pill">${esc(v.time || '')}</div><div style="flex:1"><a href="#customer?id=${v.customer_id}"><b>${esc(v.customer_name)}</b></a>
@@ -1218,42 +1207,125 @@ function dayMoneyCard(M, est) {
       ${other.length || extra || est ? `<div class="muted">${[other.map(([k, v]) => `${esc(k)} ${money(v)}`).join(' · '), extra, est ? `lịch chưa thu dự kiến ~${money(est)}` : ''].filter(Boolean).join(' · ')}</div>` : ''}
     </div></div>`;
 }
-function scheduleGrid(sc) {
-  const live = (a) => !['cancelled', 'noshow'].includes(a.status);
-  const ids = new Set(activeStaff().filter((u) => u.role !== 'owner').map((u) => u.id));
-  for (const a of sc.appointments) if (a.staff_id) ids.add(a.staff_id);
-  for (const v of sc.visits) if (v.main_staff_id) ids.add(v.main_staff_id);
-  const helps = sc.helps || [];
-  for (const h of helps) ids.add(h.staff_id);
-  const cols = [...ids].map((id) => ({ id, name: staffName(id) }));
-  const hasNone = sc.appointments.some((a) => !a.staff_id && live(a));
-  if (hasNone) cols.push({ id: 0, name: 'Chưa chọn thợ' });
-  const times = [...sc.appointments.map((a) => toMin(a.time)), ...sc.visits.map((v) => toMin(v.time))].filter((x) => x != null);
-  const start = Math.min(9 * 60, ...times.map((t) => t - (t % 30))), end = Math.max(20 * 60 + 30, ...times);
+// ---------- Bảng giờ kiểu sổ: mỗi ngày 1 khối, kéo dọc liên tục ----------
+const sheetCols = () => activeStaff().filter((u) => u.role !== 'owner').map((u) => ({ id: u.id, name: u.full_name }));
+function sheetShell() {
+  const cols = sheetCols();
+  return `<div class="table-wrap sched sheet" id="sheet"><table><colgroup><col class="tcol-w">${cols.map(() => '<col>').join('')}</colgroup>
+    <thead><tr><th class="tcol">Giờ</th>${cols.map((c) => `<th class="${c.id === S.me.id ? 'me' : ''}" data-hc="${c.id}">${esc(c.name)}</th>`).join('')}</tr></thead></table>
+    <div class="sheet-more small muted" id="sheetMore">Đang tải thêm ngày…</div></div>`;
+}
+const evAppt = (a) => {
+  const dead = ['cancelled', 'noshow'].includes(a.status);
+  return `<div class="ev ${a.status}${a.overlap ? ' clash' : ''}" data-ap="${a.id}" title="${dead ? 'Lịch đã hủy – bấm để đặt khách khác vào giờ này' : a.overlap ? 'Trùng giờ với: ' + esc(a.overlap.join(', ')) : ''}">${a.overlap ? '<span class="clash-i">⚠<span class="hide-m"> trùng giờ</span></span> ' : ''}<b>${esc(a.time)}</b> ${esc(a.name)}${a.grp ? ' <span title="Đi cùng người nhà">👨‍👩‍👧</span>' : ''}${!dead && (a.visit_services || a.service) ? `<div class="small svc">${esc(a.visit_services || a.service)}</div>` : ''}${evMoney(a)}</div>`;
+};
+const evVisit = (v, t) => `<div class="ev done" data-vv="${v.customer_id}"><b>✓${t ? ' ' + esc(v.time || '') : ''}</b> ${esc(v.customer_name)}<div class="small svc">${esc(v.services || '')}</div>${v.total != null ? `<div class="small svc"><b>${money(v.total)}</b></div>` : ''}</div>`;
+const evHelp = (h) => `<div class="ev help" data-vv="${h.customer_id}" title="Dòng dịch vụ trong phiếu của ${esc(staffName(h.main_staff_id))} – tiền tính ở phiếu đó"><b>↪ ${esc(h.time || '')}</b> ${esc(h.customer_name)}<div class="small svc">${esc(h.lines.join(' + '))} · phiếu ${esc(staffName(h.main_staff_id))}</div></div>`;
+// 1 ngày = 1 <tbody>: dòng tiêu đề ngày (dính trên khi kéo) + mỗi 30 phút 1 dòng
+function sheetDay(sc, cols) {
+  const date = sc.date, live = (a) => !['cancelled', 'noshow'].includes(a.status);
+  const ids = new Set(cols.map((c) => c.id));
   const slot = (t) => t - (t % 30);
+  const times = [...sc.appointments.map((a) => toMin(a.time)), ...sc.visits.map((v) => toMin(v.time))].filter((x) => x != null);
+  const start = Math.min(9 * 60, ...times.map(slot)), end = Math.max(20 * 60 + 30, ...times);
   const offOf = (uid, t) => sc.offs.find((o) => o.user_id === uid && o.status === 'approved' && (!o.from_time || (t + 30 > toMin(o.from_time) && t < toMin(o.to_time))));
-  let html = `<div class="table-wrap sched"><table><thead><tr><th class="tcol">Giờ</th>${cols.map((c) => {
-    const off = sc.offs.find((o) => o.user_id === c.id && o.status === 'approved');
-    return `<th class="${c.id === S.me.id ? 'me' : ''}">${esc(c.name)}${off ? `<div class="small" style="color:var(--bad)">Nghỉ ${off.from_time ? off.from_time + '–' + off.to_time : 'cả ngày'}</div>` : ''}</th>`;
-  }).join('')}</tr></thead><tbody>`;
-  const noTime = sc.visits.filter((v) => toMin(v.time) == null);
-  if (noTime.length) {
-    html += `<tr><td class="tcol small">Không ghi giờ</td>` + cols.map((c) => `<td>${noTime.filter((v) => v.main_staff_id === c.id)
-      .map((v) => `<div class="ev done" data-vv="${v.customer_id}"><b>✓</b> ${esc(v.customer_name)}<div class="small">${esc(v.services || '')}</div>${v.total != null ? `<div class="small"><b>${money(v.total)}</b></div>` : ''}</div>`).join('')}</td>`).join('') + '</tr>';
-  }
+  const helps = sc.helps || [];
+  const n = sc.appointments.filter(live).length + sc.visits.length;
+  const offs = cols.map((c) => { const o = sc.offs.find((x) => x.user_id === c.id && x.status === 'approved'); return o ? `${esc(c.name)} nghỉ ${o.from_time ? o.from_time + '–' + o.to_time : ''}`.trim() : ''; }).filter(Boolean);
+  let h = `<tbody data-day="${date}"><tr class="dayrow${date === S.today ? ' today' : ''}"><th colspan="${cols.length + 1}">${wday(date)} ${dmy(date)}${date === S.today ? ' · Hôm nay' : ''} <span class="muted">· ${n} khách</span>${offs.length ? ` <span class="off-t">· ${offs.join(' · ')}</span>` : ''}</th></tr>`;
+  // Lịch / lượt của người không có cột (chưa chọn thợ, nhân viên đã nghỉ việc) → 1 dòng riêng đầu ngày
+  const other = [...sc.appointments.filter((a) => live(a) && !ids.has(a.staff_id)).map((a) => evAppt({ ...a, name: a.name + (a.staff_id ? ' (' + staffName(a.staff_id) + ')' : ' (chưa chọn thợ)') })),
+    ...sc.visits.filter((v) => !ids.has(v.main_staff_id)).map((v) => evVisit(v, true))];
+  if (other.length) h += `<tr><td class="tcol small">Khác</td><td colspan="${cols.length}" class="other-row">${other.join('')}</td></tr>`;
+  const noTime = sc.visits.filter((v) => toMin(v.time) == null && ids.has(v.main_staff_id));
+  if (noTime.length) h += `<tr><td class="tcol small">?</td>${cols.map((c) => `<td>${noTime.filter((v) => v.main_staff_id === c.id).map((v) => evVisit(v)).join('')}</td>`).join('')}</tr>`;
   for (let t = start; t <= end; t += 30) {
-    html += `<tr><td class="tcol">${fromMin(t)}</td>` + cols.map((c) => {
-      const ap = sc.appointments.filter((a) => (a.staff_id || 0) === c.id && slot(toMin(a.time)) === t);
-      const vs = sc.visits.filter((v) => v.main_staff_id === c.id && slot(toMin(v.time)) === t);
-      const hs = helps.filter((h) => h.staff_id === c.id && slot(toMin(h.time)) === t);
-      const off = c.id && offOf(c.id, t);
-      const inner = ap.map((a) => `<div class="ev ${a.status}${a.overlap ? ' clash' : ''}" data-ap="${a.id}"${a.overlap ? ` title="Trùng giờ với: ${esc(a.overlap.join(', '))}"` : ''}>${a.overlap ? '<span class="badge bad">⚠ trùng giờ</span> ' : ''}<b>${esc(a.time)}</b> ${esc(a.name)}${a.grp ? ` <span title="Đi cùng người nhà: ${a.grp} người">👨‍👩‍👧</span>` : ''}${a.visit_services || a.service ? `<div class="small">${esc(a.visit_services || a.service)}</div>` : ''}${evMoney(a)}</div>`).join('')
-        + vs.map((v) => `<div class="ev done" data-vv="${v.customer_id}"><b>✓ ${esc(v.time || '')}</b> ${esc(v.customer_name)}<div class="small">${esc(v.services || '')}</div>${v.total != null ? `<div class="small"><b>${money(v.total)}</b></div>` : ''}</div>`).join('')
-        + hs.map((h) => `<div class="ev help" data-vv="${h.customer_id}" title="Dòng dịch vụ trong phiếu của ${esc(staffName(h.main_staff_id))} – tiền tính ở phiếu đó"><b>↪ ${esc(h.time || '')}</b> ${esc(h.customer_name)}<div class="small">${esc(h.lines.join(' + '))}</div><div class="small muted">phiếu của ${esc(staffName(h.main_staff_id))}</div></div>`).join('');
-      return `<td class="${off ? 'offc' : ''} ${c.id === S.me.id ? 'me' : ''}" data-slot="${fromMin(t)}|${c.id}">${inner || (off ? '<span class="small">Nghỉ</span>' : '')}</td>`;
+    const nowRow = date === S.today && (() => { const d = new Date(), m = d.getHours() * 60 + d.getMinutes(); return m >= t && m < t + 30; })();
+    h += `<tr class="${t % 60 ? 'half' : ''}${nowRow ? ' now' : ''}"><td class="tcol">${fromMin(t)}</td>` + cols.map((c) => {
+      const ap = sc.appointments.filter((a) => a.staff_id === c.id && toMin(a.time) != null && slot(toMin(a.time)) === t)
+        .sort((x, y) => (live(y) ? 1 : 0) - (live(x) ? 1 : 0)); // lịch còn hiệu lực lên trên, lịch hủy xuống dưới
+      const vs = sc.visits.filter((v) => v.main_staff_id === c.id && toMin(v.time) != null && slot(toMin(v.time)) === t);
+      const hs = helps.filter((x) => x.staff_id === c.id && toMin(x.time) != null && slot(toMin(x.time)) === t);
+      const off = offOf(c.id, t);
+      const inner = ap.map(evAppt).join('') + vs.map((v) => evVisit(v, true)).join('') + hs.map(evHelp).join('');
+      return `<td class="${off ? 'offc' : ''}${c.id === S.me.id ? ' me' : ''}" data-slot="${fromMin(t)}|${c.id}">${inner || (off ? '<span class="small">Nghỉ</span>' : '')}</td>`;
     }).join('') + '</tr>';
   }
-  return html + '</tbody></table></div>';
+  return h + '</tbody>';
+}
+async function mountSheet(box, date) {
+  const cols = sheetCols(), table = $('table', box), days = new Map();
+  let first = addDays(date, -1), last = addDays(date, 2), busy = false;
+  const fetchDay = (d) => api('/schedule?date=' + d);
+  const put = (sc, where) => {
+    const tmp = document.createElement('tbody'); table.appendChild(tmp);
+    tmp.outerHTML = sheetDay(sc, cols);
+    const tb = table.lastElementChild;
+    if (where === 'top') table.insertBefore(tb, table.tBodies[0] || null);
+    days.set(sc.date, sc);
+    return tb;
+  };
+  const dayRange = (a, b) => { const out = []; for (let d = a; d <= b; d = addDays(d, 1)) out.push(d); return out; };
+  // Chiều cao khung = phần màn hình còn lại → kéo dọc trong khung như trang tính, tiêu đề tên thợ luôn hiện
+  const fit = () => {
+    if (!box.isConnected) return window.removeEventListener('resize', fit);
+    const nav = document.querySelector('.bottom-nav'), navH = nav && getComputedStyle(nav).display !== 'none' ? nav.offsetHeight : 0;
+    const top = box.getBoundingClientRect().top + window.scrollY;
+    box.style.height = Math.max(320, window.innerHeight - top - navH - 14) + 'px';
+    box.style.setProperty('--hh', ($('thead', table).offsetHeight || 28) + 'px');
+  };
+  for (const sc of await Promise.all(dayRange(first, last).map(fetchDay))) put(sc);
+  fit(); window.scrollTo(0, 0);
+  window.addEventListener('resize', fit);
+  const hh = () => $('thead', table).offsetHeight;
+  // Mở ở đúng ngày đang chọn (hôm nay: kéo tới giờ hiện tại)
+  const tbOf = (d) => table.querySelector(`tbody[data-day="${d}"]`);
+  const jump = () => { const tb = tbOf(date); if (!tb) return; let y = tb.offsetTop - hh();
+    const now = date === S.today && $('tr.now', tb); if (now) y = Math.max(y, now.offsetTop - hh() - tb.rows[0].offsetHeight - 60);
+    box.scrollTop = y; };
+  jump();
+  const sub = $('.top .sub'), dIn = $('#d');
+  const onTop = () => { let cur = first; for (const tb of table.tBodies) { if (tb.offsetTop - hh() <= box.scrollTop + 4) cur = tb.dataset.day; else break; }
+    if (sub) sub.textContent = `${wday(cur)} ${dmy(cur)}`; if (dIn) dIn.value = cur; };
+  onTop();
+  box.addEventListener('scroll', async () => {
+    onTop();
+    if (busy) return;
+    if (box.scrollTop + box.clientHeight > box.scrollHeight - 400) {
+      busy = true; try { last = addDays(last, 1); put(await fetchDay(last)); } catch (er) { toast(er.message); } busy = false;
+    } else if (box.scrollTop < 60) {
+      busy = true; try { const d = addDays(first, -1), sc = await fetchDay(d); const h0 = box.scrollHeight; put(sc, 'top'); first = d; box.scrollTop += box.scrollHeight - h0; } catch (er) { toast(er.message); } busy = false;
+    }
+  }, { passive: true });
+  // Sau khi đặt / sửa / hủy: tải lại các ngày đang mở, giữ nguyên chỗ đang xem
+  const refresh = async () => {
+    const y = box.scrollTop;
+    const list = await Promise.all([...days.keys()].sort().map(fetchDay));
+    for (const sc of list) { const old = tbOf(sc.date); const tmp = document.createElement('tbody'); table.insertBefore(tmp, old); tmp.outerHTML = sheetDay(sc, cols); old.remove(); days.set(sc.date, sc); }
+    box.scrollTop = y;
+  };
+  box.onclick = (e) => {
+    const tb = e.target.closest('tbody[data-day]'); if (!tb) return;
+    const day = tb.dataset.day, sc = days.get(day);
+    const vv = e.target.closest('[data-vv]');
+    if (vv) { custQuick(Number(vv.dataset.vv)).catch((er) => toast(er.message)); return; }
+    const rc = e.target.closest('[data-rcv]');
+    if (rc) { e.preventDefault(); showReceipt(Number(rc.dataset.rcv)); return; }
+    const ev = e.target.closest('[data-ap]');
+    if (ev) {
+      const a = sc.appointments.find((x) => x.id === Number(ev.dataset.ap));
+      if (!a) return;
+      // Lịch đã hủy: bấm vào là đặt khách khác vào đúng giờ + thợ đó
+      if (['cancelled', 'noshow'].includes(a.status)) return apptForm({ date: day, time: a.time, staff_id: a.staff_id || null, hint: `Giờ này lịch ${a.name} đã hủy – đặt khách khác vào chỗ trống.` }, refresh);
+      openModal(`${a.time} · ${a.name}`, `<div id="oneAp">${apptList([a])}</div><div class="modal-foot"><button class="btn" id="apMore">+ Đặt thêm khách ${esc(a.time)}${a.staff_id ? ' · ' + esc(staffName(a.staff_id)) : ''}</button></div>`);
+      bindApptList($('#oneAp'), () => { closeModal(); refresh(); }, [a]);
+      $('#apMore').onclick = () => apptForm({ date: day, time: a.time, staff_id: a.staff_id || null }, refresh);
+      return;
+    }
+    const td = e.target.closest('[data-slot]');
+    if (td) { const [time, staff] = td.dataset.slot.split('|'); apptForm({ date: day, time, staff_id: Number(staff) || null }, refresh); }
+  };
+  $('#newAppt').onclick = () => apptForm({ date: $('#d') ? $('#d').value : date }, refresh);
 }
 const splitSvc = (t) => String(t || '').split(/\s*\+\s*|\s*,\s*/).map((x) => x.trim()).filter(Boolean);
 // Tìm dịch vụ trong bảng giá theo tên (không phân biệt hoa thường, chấp nhận tên gần đúng)
@@ -1282,7 +1354,7 @@ const matOptions = (kind, sel) => {
 const SVC_MIN = { 'Cắt': 45, 'Gội & chăm sóc': 30, 'Hóa chất': 120, 'Bán sản phẩm': 0 }; // thời lượng gợi ý
 function apptForm(a = {}, after, onSaved) {
   const isEdit = !!a.id;
-  openModal(isEdit ? 'Sửa lịch hẹn' : 'Đặt lịch hẹn', `<form id="af"><div class="form-grid">
+  openModal(isEdit ? 'Sửa lịch hẹn' : 'Đặt lịch hẹn', `<form id="af">${a.hint ? `<div class="small muted" style="margin-bottom:8px">${esc(a.hint)}</div>` : ''}<div class="form-grid">
     <div class="full"><label>Khách hàng có sẵn</label>${customerPicker('customer_id', a.customer_id ? { id: a.customer_id, code: a.customer_code || '', name: a.name } : null)}</div>
     <div><label>…hoặc tên khách mới</label><input name="guest_name" value="${esc(a.customer_id ? '' : a.guest_name || a.name || '')}"></div>
     <div><label>SĐT khách mới</label><input name="guest_phone" inputmode="tel" value="${esc(a.customer_id ? '' : a.guest_phone || a.phone || '')}"><div class="small" id="gpHit"></div></div>
