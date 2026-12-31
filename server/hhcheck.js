@@ -39,6 +39,7 @@ function check(from) {
   const loose = new Map(), stale = new Map();
   for (const l of lines) {
     if (!l.service_id || !byId.has(l.service_id)) {
+      if (l.commission_rate > 0) continue; // dòng ghi tay đã có % riêng
       const k = (l.name || '').trim().toLowerCase();
       const g = loose.get(k) || { name: (l.name || '').trim(), grp: l.grp, n: 0, sales: 0, open: 0 };
       g.n++; g.sales += l.price || 0; if (open(l.date)) g.open++; loose.set(k, g);
@@ -118,6 +119,59 @@ function rewrite(rows, rate, svc) {
   return { lines: rows.length, visits: visits.size };
 }
 
+
+// Hoa hồng từng người (trước khi trừ phần thẻ tri ân) của các hóa đơn từ ngày from – để so trước/sau khi đổi %
+function staffCommission(from) {
+  const out = {};
+  const add = (id, n) => { if (id && n) out[id] = (out[id] || 0) + n; };
+  const vs = db.prepare("SELECT id, main_staff_id, assistant_id, assistant_commission FROM visits WHERE status='done' AND date>=?").all(from);
+  const its = db.prepare('SELECT staff_id, assistant_id, commission, asst_commission FROM visit_items WHERE visit_id=?');
+  for (const v of vs) {
+    add(v.assistant_id, v.assistant_commission || 0);
+    for (const i of its.all(v.id)) { add(i.staff_id || v.main_staff_id, i.commission || 0); add(i.assistant_id > 0 ? i.assistant_id : null, i.asst_commission || 0); }
+  }
+  return out;
+}
+
+// Vinh 31/12/2026: các dịch vụ chăm sóc đang 0% (massage, rửa mặt, đắp mặt nạ, tẩy da chết, ủ lạnh, combo…) = 30% như Gội.
+// Chạy 1 lần: đặt 30% cho dịch vụ nhóm "Gội & chăm sóc" đang 0%, dòng ghi tay kiểu chăm sóc đang 0% cũng 30%,
+// rồi tính lại HH hóa đơn các tháng chưa chốt lương. Ghi kết quả (HH tăng thêm từng người) vào settings.
+const CARE_RATE = 0.3;
+const CARE_RE = /massage|mát ?xa|mat ?xa|gội|goi dau|mặt nạ|rửa mặt|tẩy da chết|tẩy tế bào|ủ lạnh|ủ nóng|ủ tóc|hấp dầu|hấp tóc|dưỡng sinh|chăm sóc da/i;
+const MIG = 'mig_hh_care30_1231';
+function careTo30() {
+  if (db.prepare('SELECT 1 FROM settings WHERE key=?').get(MIG)) return null;
+  const from = defaultFrom();
+  const before = staffCommission(from);
+  const res = { from, services: [], loose_set: [], loose_left: [], visits: 0 };
+  db.transaction(() => {
+    const svcs = db.prepare("SELECT id, name FROM services WHERE grp='Gội & chăm sóc' AND NOT (commission_rate > 0)").all();
+    for (const s of svcs) {
+      db.prepare('UPDATE services SET commission_rate=? WHERE id=?').run(CARE_RATE, s.id);
+      const r = applyRate(s.id, from);
+      res.services.push({ name: s.name, lines: r.lines }); res.visits += r.visits;
+    }
+    const locked = lockedMonths();
+    const loose = db.prepare(`SELECT i.id, i.visit_id, i.name, i.grp, i.price, v.date FROM visit_items i JOIN visits v ON v.id=i.visit_id
+      LEFT JOIN services s ON s.id=i.service_id WHERE v.status='done' AND v.date>=? AND s.id IS NULL AND NOT (COALESCE(i.commission_rate,0) > 0) AND ${SVC_LINE}`).all(from)
+      .filter((r) => !locked.has(r.date.slice(0, 7)));
+    const care = loose.filter((r) => r.grp === 'Gội & chăm sóc' || CARE_RE.test(r.name || ''));
+    const rr = rewrite(care, CARE_RATE, null);
+    res.visits += rr.visits;
+    res.loose_set = care.map((r) => ({ name: r.name, date: r.date, price: r.price }));
+    res.loose_left = loose.filter((r) => !care.includes(r)).map((r) => ({ name: r.name, grp: r.grp, date: r.date, price: r.price }));
+  })();
+  const after = staffCommission(from);
+  const names = Object.fromEntries(db.prepare('SELECT id, full_name FROM users').all().map((u) => [u.id, u.full_name]));
+  res.delta = Object.keys({ ...before, ...after }).map((id) => ({ staff: names[id] || id, before: before[id] || 0, after: after[id] || 0, added: (after[id] || 0) - (before[id] || 0) }))
+    .filter((x) => x.added).sort((a, b) => b.added - a.added);
+  res.total_added = res.delta.reduce((t, x) => t + x.added, 0);
+  db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)').run(MIG, JSON.stringify(res));
+  const owner = db.prepare("SELECT id FROM users WHERE role='owner' ORDER BY id LIMIT 1").get();
+  if (owner) audit(owner.id, 'care_commission_30', 'settings', null, { from, services: res.services.length, loose: res.loose_set.length, total_added: res.total_added });
+  return res;
+}
+
 function mount(app, { OWNER }) {
   app.get('/api/commission-check', OWNER, (req, res) => res.json(check(req.query.from)));
   app.post('/api/commission-check/apply', OWNER, (req, res) => {
@@ -140,4 +194,4 @@ function mount(app, { OWNER }) {
   });
 }
 
-module.exports = { mount, check, applyRate, linkLoose, defaultFrom };
+module.exports = { mount, check, applyRate, linkLoose, defaultFrom, careTo30, staffCommission, CARE_RATE };

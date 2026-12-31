@@ -197,7 +197,7 @@ function saveVisit(input, user, existing, opts = {}) {
     if (!name) throw bad('Dịch vụ thiếu tên');
     const price = it.price != null && it.price !== '' ? int(it.price) : svc ? svc.price : 0;
     if (price < 0) throw bad('Giá dịch vụ không hợp lệ');
-    return lineDisc(it, { service_id: svc ? svc.id : null, name, grp: svc ? svc.grp : str(it.grp) || 'Khác', price, commission_rate: svc ? svc.commission_rate : 0, staff_id: int(it.staff_id) || null, assistant_id: lineAsst(it) });
+    return lineDisc(it, { service_id: svc ? svc.id : null, name, grp: svc ? svc.grp : str(it.grp) || 'Khác', price, commission_rate: svc ? svc.commission_rate : (str(it.grp) === 'Gội & chăm sóc' ? 0.3 : 0), staff_id: int(it.staff_id) || null, assistant_id: lineAsst(it) });
   });
   const lineDiscTotal = cleanItems.reduce((s, i) => s + i.disc, 0);
   const subtotal = cleanItems.reduce((s, i) => s + i.price, 0);
