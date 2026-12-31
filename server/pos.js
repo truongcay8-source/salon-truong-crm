@@ -1,7 +1,7 @@
 'use strict';
 // Thu ngân: ai cũng làm được (xem khách chờ / đang phục vụ / đã thu trong ngày, bấm Thanh toán).
-// Kết ca (Vinh 31/12): mọi người xem được tiền mặt / chuyển khoản / tổng tiền HÔM NAY + từng phiếu trong ngày để chốt ca;
-// số lệch của từng lần kết ca và lịch sử kết ca vẫn chỉ Lãnh đạo thấy.
+// Kết ca: người đóng ca đếm tiền mặt trong két rồi nhập số – KHÔNG thấy số máy tính, tổng tiền mặt hay tổng tiền ngày (đếm mù, Vinh 31/12 chốt lại);
+// nhân viên/quản lý chỉ xem tiền CHUYỂN KHOẢN hôm nay để đối chiếu app ngân hàng. Lãnh đạo thấy đủ + số lệch.
 const { db, audit, getSettings } = require('./db');
 const L = require('./logic');
 const { bad, int } = L;
@@ -92,6 +92,22 @@ function slips(date) {
   return { invoices: inv, debts, cards, cash };
 }
 
+// Tiền không phải tiền mặt trong ngày (CK, quẹt thẻ…): từng dòng + tổng theo hình thức, gồm tip, thu nợ, bán thẻ, đổi tiền
+function transfers(date) {
+  const sl = slips(date), cash = sl.cash, rows = [];
+  for (const v of sl.invoices) {
+    if (v.unpaid || v.group_pay) continue;
+    for (const [m, a] of Object.entries(v.parts)) if (m !== cash) rows.push({ kind: 'invoice', id: v.id, code: v.code, time: v.time, name: v.name, method: m, amount: a });
+    if (v.tip && v.tip_method && v.tip_method !== cash) rows.push({ kind: 'tip', id: v.id, code: v.code, time: v.time, name: v.name, method: v.tip_method, amount: v.tip });
+  }
+  for (const d of sl.debts) if (d.method && d.method !== cash) rows.push({ kind: 'debt', code: d.code, name: d.name, method: d.method, amount: d.amount });
+  for (const c of sl.cards) if (c.method && c.method !== cash) rows.push({ kind: 'card', code: c.code, name: c.name, method: c.method, amount: c.price });
+  for (const s of db.prepare('SELECT amount, method, note FROM cash_swaps WHERE date=? ORDER BY id').all(date)) rows.push({ kind: 'swap', name: s.note || '', method: s.method, amount: s.amount });
+  const by_method = {};
+  for (const r of rows) by_method[r.method] = (by_method[r.method] || 0) + r.amount;
+  return { rows, by_method, total: rows.reduce((s, r) => s + r.amount, 0) };
+}
+
 function board(date, user) {
   // Vinh 31/12: ở Thu ngân ai cũng thấy tiền từng phiếu của HÔM NAY để chốt ca (ngày khác chỉ Lãnh đạo)
   const seeMoney = user.role === 'owner' || date === L.today();
@@ -126,15 +142,16 @@ function board(date, user) {
     FROM cards c WHERE c.customer_id=? AND c.sale_type='gift' AND c.status='active'`);
   for (const k of ['waiting', 'serving', 'unpaid']) for (const a of out[k]) if (a.customer_id) a.gift_left = giftLeft.get(a.customer_id).s || 0;
   out.closes = db.prepare('SELECT k.id, k.created_at, u.full_name user_name FROM cash_closes k LEFT JOIN users u ON u.id=k.user_id WHERE k.date=? ORDER BY k.id').all(date);
-  if (user.role === 'owner' || date === L.today()) {
-    // Tiền két + tổng tiền cả ngày: Lãnh đạo xem mọi ngày, nhân viên/quản lý xem hôm nay để chốt ca (Vinh 31/12)
-    const e = expectedCash(date);
-    // Ứng lương: nhân viên chỉ thấy tổng tiền rút khỏi két, không thấy ai ứng bao nhiêu
-    out.cash = user.role === 'owner' ? e : { ...e, advance_rows: [] };
+  if (user.role === 'owner') {
+    out.cash = expectedCash(date);
+    // Tổng tiền cả ngày (chỉ Lãnh đạo): doanh số, theo hình thức trả, trừ thẻ, chưa trả, bán thẻ, tip
     const sm = L.salesReport(date, date, { role: 'owner' }).summary;
     out.totals = { visits: sm.visits, sales: sm.service_sales, by_method: sm.by_method, paid_by_card: sm.paid_by_card, paid_by_gift: sm.paid_by_gift,
       unpaid: sm.unpaid, card_sales: sm.card_sales, tips: sm.tips, money_in: sm.money_in, cash_lent: sm.cash_lent || 0 };
     out.slips = slips(date);
+  } else if (date === L.today()) {
+    // Vinh 31/12: nhân viên/quản lý chỉ xem tiền CHUYỂN KHOẢN (và hình thức khác tiền mặt) hôm nay – không có tổng tiền mặt/tổng ngày
+    out.transfer = transfers(date);
   }
   if (user.role === 'owner') {
     out.closes = db.prepare('SELECT k.*, u.full_name user_name FROM cash_closes k LEFT JOIN users u ON u.id=k.user_id WHERE k.date=? ORDER BY k.id').all(date)

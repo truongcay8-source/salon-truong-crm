@@ -864,14 +864,15 @@ VIEWS.pos = async (main) => {
   </div>`;
   const col = (title, list, kind, empty) => `<div class="pos-col"><h3>${title} <span class="badge">${list.length}</span></h3>${list.map((a) => card(a, kind)).join('') || `<div class="small muted">${empty}</div>`}</div>`;
   const C = r.cash, T = r.totals;
-  // Nhân viên / quản lý: 1 thẻ gọn (TM · CK · tổng) để không đẩy bảng khách xuống trên điện thoại
-  const totStaff = T && !isOwner() ? `<div class="card"><h3>💰 Tiền hôm nay ${dmy(date)}</h3>
-      <div class="stat-line"><span>Tổng tiền thực thu <span class="small muted">(${T.visits} lượt)</span></span><b>${money(T.money_in)}</b></div>
-      ${Object.entries(T.by_method).filter(([, v]) => v).map(([k, v]) => `<div class="stat-line"><span>${esc(k)}</span><b>${money(v)}</b></div>`).join('')}
-      ${T.tips ? `<div class="stat-line"><span>Tip chung</span><b>${money(T.tips)}</b></div>` : ''}${T.card_sales ? `<div class="stat-line"><span>Bán thẻ</span><b>${money(T.card_sales)}</b></div>` : ''}
-      ${T.unpaid ? `<div class="stat-line"><span>Khách chưa trả</span><b style="color:var(--bad,#c0392b)">${money(T.unpaid)}</b></div>` : ''}
-      <div class="small muted">Tiền mặt trong két và từng phiếu ở cuối trang.</div></div>` : '';
-  const tot = T && !isOwner() ? totStaff : T ? `<div class="card"><h3>💰 Tổng tiền ${dmy(date)}</h3><div class="grid kpis" style="margin:0">
+  // Nhân viên / quản lý (Vinh 31/12): chỉ thấy tiền chuyển khoản hôm nay để đối chiếu app ngân hàng; tiền mặt đếm mù
+  const X = r.transfer;
+  const kindTx = { invoice: '', tip: 'tip · ', debt: 'thu nợ · ', card: 'bán thẻ · ', swap: 'đổi tiền · ' };
+  const totStaff = X ? `<div class="card"><h3>Chuyển khoản hôm nay ${dmy(date)}</h3>
+      ${Object.entries(X.by_method).map(([k, v]) => `<div class="stat-line"><span>${esc(k)}</span><b>${money(v)}</b></div>`).join('') || '<div class="small muted">Chưa có khoản chuyển khoản nào</div>'}
+      ${X.rows.length ? `<details style="margin-top:6px"><summary>Từng khoản <span class="small muted">(${X.rows.length})</span></summary>
+        ${X.rows.map((x) => `<div class="stat-line"><span>${esc(x.time || '')} ${x.id ? `<a href="#" data-slip="${x.id}">${esc(x.code)}</a>` : esc(x.code || '')} ${esc(x.name)} <span class="small muted">${kindTx[x.kind] || ''}${esc(payShort(x.method))}</span></span><b>${money(x.amount)}</b></div>`).join('')}</details>` : ''}
+      <div class="small muted" style="margin-top:6px">Tiền mặt: đếm toàn bộ két rồi bấm <b>Kết ca</b>, nhập đúng số đếm được.</div></div>` : '';
+  const tot = !isOwner() ? totStaff : T ? `<div class="card"><h3>💰 Tổng tiền ${dmy(date)} <span class="small muted">(chỉ bạn thấy)</span></h3><div class="grid kpis" style="margin:0">
       <div class="kpi"><div class="l">Doanh số (${T.visits} lượt)</div><div class="v">${money(T.sales)}</div><div class="s">${T.paid_by_card ? 'trừ thẻ ' + money(T.paid_by_card) + (T.paid_by_gift ? ' (tri ân ' + money(T.paid_by_gift) + ')' : '') : ''}</div></div>
       <div class="kpi"><div class="l">Tiền thực thu</div><div class="v">${money(T.money_in)}</div><div class="s">${Object.entries(T.by_method).filter(([, v]) => v).map(([k, v]) => esc(k) + ' ' + money(v)).join(' · ')}${T.cash_lent ? `<br>🔁 Đổi tiền: CK/thẻ nhận thêm ${money(T.cash_lent)}, két đưa khách ${money(T.cash_lent)} (không tính doanh thu)` : ''}</div></div>
       <div class="kpi"><div class="l">Bán thẻ</div><div class="v">${money(T.card_sales)}</div><div class="s">tip ${money(T.tips)}</div></div>
@@ -899,7 +900,7 @@ VIEWS.pos = async (main) => {
       <div class="pos-col"><h3>✂️ Đang phục vụ <span class="badge">${r.serving.length + r.unpaid.filter((a) => a.group_pay).length}</span></h3>${r.unpaid.filter((a) => a.group_pay).map((a) => card(a, 'unpaid')).join('')}${r.serving.map((a) => card(a, 'serving')).join('') || (r.unpaid.some((a) => a.group_pay) ? '' : '<div class="small muted">Chưa có khách trong tiệm</div>')}</div>
       <div class="pos-col"><h3>✅ Đã thu <span class="badge">${r.paid.length}</span></h3>${r.unpaid.filter((a) => !a.group_pay).map((a) => card(a, 'unpaid')).join('')}${r.paid.slice().reverse().map((a) => card(a, 'paid')).join('') || (r.unpaid.some((a) => !a.group_pay) ? '' : '<div class="small muted">Chưa thu lượt nào</div>')}</div>
     </div>
-    ${C ? `<div class="card" id="cashBox"><h3>💵 Tiền mặt trong két ${dmy(date)}</h3>
+    ${isOwner() && C ? `<div class="card" id="cashBox"><h3>💵 Tiền mặt trong két ${dmy(date)} (chỉ bạn thấy)</h3>
       <div class="stat-line"><span>Quỹ có sẵn đầu ngày${C.topup ? ' + nạp thêm' : ''}${C.float < C.target ? ` <span class="small warn-t">(hôm trước để lại thiếu ${money(C.target - C.float)})</span>` : ''}</span><b>${money(C.float + C.topup)}</b></div>
       <div class="stat-line"><span>+ Tiền mặt từ hóa đơn (${C.invoices} hóa đơn)</span><b>${money(C.visits)}</b></div>
       ${C.tips ? `<div class="stat-line"><span>+ Tip chung trả tiền mặt</span><b>${money(C.tips)}</b></div>` : ''}
@@ -911,10 +912,10 @@ VIEWS.pos = async (main) => {
       <div class="stat-line"><span><b>Phải có trong két</b></span><b>${money(C.total)}</b></div>
       <div class="stat-line"><span>→ Để lại quỹ cho hôm sau</span><b>${money(C.keep)}</b></div>${C.short ? `<div class="small warn-t">Tiền mặt hôm nay chưa đủ ${money(C.target)} → quỹ hôm sau thiếu ${money(C.short)}, bấm Nạp quỹ nếu muốn bù.</div>` : ''}
       <div class="stat-line"><span><b>→ Nộp anh</b></span><b>${money(C.handover)}</b></div>
-      ${!isOwner() ? (r.closes.length ? `<div class="small muted">Đã kết ca: ${r.closes.map((k) => esc(k.created_at.slice(11, 16)) + ' · ' + esc(k.user_name || '')).join('; ')}</div>` : '') : r.closes.map((k) => `<div class="stat-line"><span>Kết ca ${esc(k.created_at.slice(11, 16))} · ${esc(k.user_name || '')}${k.note ? ` <span class="small muted">${esc(k.note)}</span>` : ''}</span><b>đếm ${money(k.counted)} · <span style="color:${k.diff ? 'var(--bad,#c0392b)' : 'var(--ok,#1e8449)'}">${k.diff ? (k.diff > 0 ? 'thừa ' : 'thiếu ') + money(Math.abs(k.diff)) : 'khớp'}</span></b></div>`).join('') || '<div class="small muted">Chưa ai kết ca hôm nay.</div>'}
-      <div class="small muted" style="margin-top:6px">1 két: quỹ ${money(C.float)} nằm sẵn trong két, chi lặt vặt lấy từ két và bấm <b>− Chi tiền</b>. Không gồm tip riêng đã đưa thợ. Đếm tiền thật trong két rồi bấm <b>Kết ca</b>, nhập đúng số đếm được (kể cả khi lệch).</div>
+      ${r.closes.map((k) => `<div class="stat-line"><span>Kết ca ${esc(k.created_at.slice(11, 16))} · ${esc(k.user_name || '')}${k.note ? ` <span class="small muted">${esc(k.note)}</span>` : ''}</span><b>đếm ${money(k.counted)} · <span style="color:${k.diff ? 'var(--bad,#c0392b)' : 'var(--ok,#1e8449)'}">${k.diff ? (k.diff > 0 ? 'thừa ' : 'thiếu ') + money(Math.abs(k.diff)) : 'khớp'}</span></b></div>`).join('') || '<div class="small muted">Chưa ai kết ca hôm nay.</div>'}
+      <div class="small muted" style="margin-top:6px">1 két: quỹ ${money(C.float)} nằm sẵn trong két, chi lặt vặt lấy từ két và bấm <b>− Chi tiền</b>. Không gồm tip riêng đã đưa thợ. Người kết ca không thấy số máy tính (đếm mù) nên không "đếm cho khớp" được.</div>
       ${slipsHtml(r.slips)}
-      ${isOwner() ? '<div class="row" style="margin-top:8px"><button class="btn sm" id="hist">Lịch sử kết ca 30 ngày</button></div>' : ''}</div>`
+      <div class="row" style="margin-top:8px"><button class="btn sm" id="hist">Lịch sử kết ca 30 ngày</button></div></div>`
     : r.closes.length ? `<div class="card small">Hôm nay đã kết ca: ${r.closes.map((k) => esc(k.created_at.slice(11, 16)) + ' · ' + esc(k.user_name || '')).join('; ')}</div>` : ''}`;
   const reload = () => VIEWS.pos(main);
   const all = r.waiting.concat(r.serving);
