@@ -263,6 +263,7 @@ const PAGES = [
   ['reminders', 'Nhắc nhở', 'bell', () => true, 'Hằng ngày'],
   ['visits', 'Hóa đơn bán hàng', 'file', () => true, 'Báo cáo'],
   ['sales', 'Doanh số', 'bar', () => true, 'Báo cáo'],
+  ['hhsvc', 'Hoa hồng theo dịch vụ', 'bar', () => true, 'Báo cáo'],
   ['finance', 'Báo cáo tài chính', 'trend', () => isOwner(), 'Báo cáo'],
   ['customers', 'Khách hàng', 'user', () => true, 'Khách hàng'],
   ['cards', 'Thẻ trả trước', 'card', () => true, 'Khách hàng'],
@@ -3520,7 +3521,7 @@ VIEWS.sales = async (main) => {
       ${x.surcharge_share ? `<div class="stat-line"><span class="muted">Phần phụ thu được chia</span><b>${money(x.surcharge_share)}</b></div>` : ''}
       <div class="stat-line"><span>Tổng hoa hồng (tạm tính)</span><b>${money(x.total_commission)}</b></div>
       <div class="stat-line"><span class="muted">Tip khách ghi ở lượt</span><b>${money(x.tip)}</b></div></div>`).join('') : ''}
-    <div class="card ${!isOwner() ? 'hidden' : ''}"><h3>Theo nhân viên</h3><div class="table-wrap"><table class="sales-split"><thead>
+    <div class="card ${!isOwner() ? 'hidden' : ''}"><h3>Theo nhân viên <a href="#hhsvc" class="small" style="font-weight:400;margin-left:8px">Hoa hồng theo từng dịch vụ ›</a></h3><div class="table-wrap"><table class="sales-split"><thead>
       <tr><th rowspan="2">Nhân viên</th><th class="grp-svc" colspan="${GS.length + 5}">① DOANH SỐ DỊCH VỤ tự làm → xét thưởng / nhân hệ số</th><th class="grp-own" colspan="3">② DOANH SỐ RIÊNG – KHÔNG cộng vào ①</th><th class="grp-hh" colspan="6">③ HOA HỒNG</th><th rowspan="2" class="num">Tip</th></tr>
       <tr>${GS.map((g) => `<th class="num grp-svc">${esc(g)}</th>`).join('')}<th class="num grp-svc">Khác + phụ thu</th><th class="num grp-svc">DS dịch vụ</th><th class="num grp-svc">− Tri ân</th><th class="num grp-svc">⭐ Ưu đãi ĐB</th><th class="num grp-svc">DS tính thưởng</th>
         <th class="num grp-own">Bán sản phẩm</th><th class="num grp-own">Bán thẻ</th><th class="num grp-own">Làm phụ (${'lượt'})</th>
@@ -3542,6 +3543,59 @@ VIEWS.sales = async (main) => {
     if (b.dataset.p === 'month') set(t.slice(0, 8) + '01', t);
     if (b.dataset.p === 'all') set('2026-10-25', t);
     if (b.dataset.p === 'last') { const f = addDays(t.slice(0, 8) + '01', -1); set(f.slice(0, 8) + '01', f); }
+  }));
+};
+
+// ---------- Hoa hồng theo dịch vụ (Vinh 31/12): mỗi dịch vụ 1 dòng, mỗi bạn 1 cột; nhóm gập được, bấm ô xem từng khách ----------
+VIEWS.hhsvc = async (main) => {
+  const month = S.params.month || S.today.slice(0, 7);
+  const [y, m] = month.split('-').map(Number);
+  const last = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+  const from = month + '-01', to = last < S.today ? last : S.today;
+  const r = await api(`/reports/commission-by-service?from=${from}&to=${to}`);
+  const shift = (n) => new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 7);
+  const staff = r.staff.filter((s) => s.total || r.rows.some((x) => x.cells[s.user_id]));
+  const many = staff.length > 1;
+  const grand = staff.reduce((a, s) => a + s.total, 0);
+  const k = (v) => (v ? Number(Math.round(v)).toLocaleString('vi-VN') : '');
+  // Mặc định gập hết, chỉ hiện tổng từng nhóm (đỡ rối mắt); bấm nhóm để mở từng dịch vụ
+  let opened;
+  try { opened = new Set(JSON.parse(localStorage.getItem('hhsvcOpen') || '[]')); } catch { opened = new Set(); }
+  const groups = r.groups.filter((g) => r.rows.some((x) => x.grp === g));
+  const sumG = (g, uid) => r.rows.filter((x) => x.grp === g).reduce((a, x) => a + ((x.cells[uid] || {}).amount || 0), 0);
+  const cell = (x, s) => { const c = x.cells[s.user_id]; return `<td class="num">${c ? `<a href="#" data-hc="${esc(x.key)}|${s.user_id}">${k(c.amount)}</a><div class="small muted">${c.n} lượt</div>` : ''}</td>`; };
+  const body = groups.map((g) => {
+    const list = r.rows.filter((x) => x.grp === g), open = opened.has(g);
+    return `<tr class="hh-g" data-hg="${esc(g)}"><td><span class="caret">${open ? '▾' : '▸'}</span> <b>${esc(g)}</b> <span class="small muted">${list.length} dịch vụ</span></td>
+      ${staff.map((s) => `<td class="num"><b>${k(sumG(g, s.user_id))}</b></td>`).join('')}${many ? `<td class="num"><b>${k(list.reduce((a, x) => a + x.total, 0))}</b></td>` : ''}</tr>`
+      + (open ? list.map((x) => `<tr class="hh-s"><td>${esc(x.name)}</td>${staff.map((s) => cell(x, s)).join('')}${many ? `<td class="num">${k(x.total)}</td>` : ''}</tr>`).join('') : '');
+  }).join('');
+  main.innerHTML = header('Hoa hồng theo dịch vụ', isOwner() ? 'Bấm nhóm để mở từng dịch vụ, bấm số để xem từng khách.' : 'Hoa hồng của bạn theo từng dịch vụ. Bấm số để xem từng khách.') +
+    `<div class="card"><div class="row"><button class="btn sm" id="hp">‹</button><input type="month" id="hm" value="${month}" style="width:auto"><button class="btn sm" id="hn">›</button>
+      <span class="small muted">${dmy(from).slice(0, 5)} – ${dmy(to)}</span><a href="#" id="hsales" class="small" style="margin-left:auto">Trang Doanh số ›</a></div></div>
+    ${staff.length ? `<div class="grid kpis">${staff.map((s) => `<div class="kpi"><div class="l">${esc(s.name)}</div><div class="v">${money(s.total)}</div></div>`).join('')}${many ? `<div class="kpi"><div class="l">Cả tiệm</div><div class="v">${money(grand)}</div></div>` : ''}</div>` : ''}
+    <div class="card">${r.rows.length ? `<div class="table-wrap"><table class="hh-tbl"><thead><tr><th>Dịch vụ</th>${staff.map((s) => `<th class="num">${esc(s.name)}</th>`).join('')}${many ? '<th class="num">Tổng</th>' : ''}</tr></thead>
+      <tbody>${body}</tbody>
+      <tfoot><tr><td><b>Tổng hoa hồng</b></td>${staff.map((s) => `<td class="num"><b>${k(s.total)}</b></td>`).join('')}${many ? `<td class="num"><b>${k(grand)}</b></td>` : ''}</tr></tfoot></table></div>
+      <div class="row small" style="gap:12px;margin-top:8px"><a href="#" id="hopen">Mở hết</a><a href="#" id="hclose">Gập hết</a></div>
+      <details class="small muted" style="margin-top:6px"><summary>Cách tính</summary>Hoa hồng tính trên tiền thực thu (không tính phần trả bằng thẻ tri ân; khách còn nợ thì trả xong mới tính), đã trích phần người phụ. Tổng mỗi cột bằng đúng Tổng HH ở trang Doanh số và Bảng lương. Chưa gồm lương cứng, thưởng doanh số, tip. Dịch vụ đang 0% hoa hồng không hiện ở đây.</details>`
+      : '<div class="empty">Chưa có hoa hồng trong tháng này.</div>'}</div>`;
+  const P = (mo) => go('hhsvc', { month: mo });
+  $('#hp').onclick = () => P(shift(-1)); $('#hn').onclick = () => P(shift(1)); $('#hm').onchange = (e) => e.target.value && P(e.target.value);
+  $('#hsales').onclick = (e) => { e.preventDefault(); go('sales', { from, to }); };
+  const save = () => { try { localStorage.setItem('hhsvcOpen', JSON.stringify([...opened])); } catch { /* bỏ qua */ } VIEWS.hhsvc(main); };
+  $$('[data-hg]', main).forEach((tr) => (tr.onclick = () => { const g = tr.dataset.hg; if (opened.has(g)) opened.delete(g); else opened.add(g); save(); }));
+  if ($('#hopen')) { $('#hopen').onclick = (e) => { e.preventDefault(); groups.forEach((g) => opened.add(g)); save(); }; $('#hclose').onclick = (e) => { e.preventDefault(); opened.clear(); save(); }; }
+  $$('[data-hc]', main).forEach((a) => (a.onclick = (e) => {
+    e.preventDefault();
+    const [key, uid] = a.dataset.hc.split('|');
+    const x = r.rows.find((z) => z.key === key), s = staff.find((z) => String(z.user_id) === uid), c = x.cells[uid];
+    openModal(`${esc(s.name)} · ${esc(x.name)} · ${money(c.amount)}`, `<div class="table-wrap"><table><thead><tr><th>Ngày</th><th>Khách</th><th>Làm</th><th class="num">Giá dòng</th><th class="num">Hoa hồng</th></tr></thead><tbody>
+      ${c.lines.map((l) => `<tr><td>${dmy(l.date).slice(0, 5)}${l.late ? '<div class="small muted">trả nợ tháng này</div>' : ''}</td><td>${l.visit_id ? `<a href="#" data-hv="${l.visit_id}">${esc(l.customer || l.code)}</a>` : esc(l.customer || '')}<div class="small muted">${esc(l.code || '')}</div></td>
+        <td class="small">${esc(l.role)}${l.service && l.service !== x.name ? `<div class="muted">${esc(l.service)}</div>` : ''}</td><td class="num">${l.price != null ? money(l.price) : ''}${l.rate ? `<div class="small muted">${Math.round(l.rate * 100)}%</div>` : ''}</td><td class="num"><b>${money(l.hh)}</b></td></tr>`).join('')}
+      <tr><td colspan="4"><b>Tổng</b></td><td class="num"><b>${money(c.amount)}</b></td></tr></tbody></table></div>
+      <div class="small muted" style="margin-top:6px">Hoa hồng thấp hơn giá × % khi có người phụ (trích phần phụ), khách trả bằng thẻ tri ân, giảm giá hoặc còn nợ.</div>`, true);
+    $$('[data-hv]').forEach((b) => (b.onclick = async (ev) => { ev.preventDefault(); visitForm(await api('/visits/' + b.dataset.hv), () => VIEWS.hhsvc(main)); }));
   }));
 };
 

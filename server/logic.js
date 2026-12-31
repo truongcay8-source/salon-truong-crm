@@ -438,7 +438,9 @@ function heldAmount(v, asOf) {
   const debt = v.debt > 0 && (!v.debt_paid_at || v.debt_paid_at > asOf) ? Math.max(0, v.debt - require('./debts').paid(v.id, asOf)) : 0;
   return Math.min(v.total, pink + debt);
 }
-function salesReport(from, to, user) {
+function salesReport(from, to, user, tap) {
+  // tap(kind, userId, amount, ctx): báo từng khoản hoa hồng cộng cho ai (bảng HH theo dịch vụ dùng – số luôn khớp trang Doanh số)
+  const T = typeof tap === 'function' ? tap : null;
   const visits = db.prepare("SELECT * FROM visits WHERE status='done' AND date BETWEEN ? AND ?").all(from, to);
   // Lượt kỳ trước, khách trả nợ trong kỳ này → cộng phần nợ đó vào kỳ này
   // (trả từng phần: chỉ cộng số đã trả trong kỳ)
@@ -483,6 +485,7 @@ function salesReport(from, to, user) {
     if (m) {
       if (cur && mainDid.has(v.id)) m.main_count++;
       m.sales += v.total * f; m.gift_sales += v.total * giftRate(v) * f; m.family_sales += v.total * famRate(v) * f; m.main_commission += (v.main_commission || 0) * fc; if (!itemVisits.has(v.id)) m.surcharge_share += (v.surcharge_main || 0) * fc;
+      if (T) { T('main', v.main_staff_id, (v.main_commission || 0) * fc, { v }); if (!itemVisits.has(v.id)) T('sc', v.main_staff_id, (v.surcharge_main || 0) * fc, { v }); }
       if (cur) m.tip += v.tip;
       const c = (cur && f < 1) || !cur ? cnameH.get(v.customer_id) || {} : null;
       if (cur && f < 1) { const amt = Math.round(v.total * (1 - f)); m.hold_sales += amt; m.hold_list.push({ id: v.id, code: v.code, date: v.date, customer_id: v.customer_id, name: c.name, phone: c.phone, amount: amt }); }
@@ -491,7 +494,8 @@ function salesReport(from, to, user) {
     const tp = cur && v.tip_private ? per.get(v.tip_private_to) : null;
     if (tp) tp.tip += v.tip_private;
     const a = per.get(v.assistant_id);
-    if (a) { if (cur) a.assist_count++; a.assist_sales += v.total * f; a.assistant_commission += (v.assistant_commission || 0) * fc; if (!itemVisits.has(v.id)) a.surcharge_share += (v.surcharge_assist || 0) * fc; }
+    if (a) { if (cur) a.assist_count++; a.assist_sales += v.total * f; a.assistant_commission += (v.assistant_commission || 0) * fc; if (!itemVisits.has(v.id)) a.surcharge_share += (v.surcharge_assist || 0) * fc;
+      if (T) { T('asst', v.assistant_id, (v.assistant_commission || 0) * fc, { v }); if (!itemVisits.has(v.id)) T('sc', v.assistant_id, (v.surcharge_assist || 0) * fc, { v }); } }
   }
   const helped = new Set();
   for (const i of items) {
@@ -504,8 +508,8 @@ function salesReport(from, to, user) {
     const net = Math.round(i.price * f * kf);
     const sc = scOf.get(i.id);
     if (sc) {
-      const d = per.get(sc.doer); if (d) d.surcharge_share += sc.doer_sc * kc;
-      const hp = sc.helper && per.get(sc.helper); if (hp) hp.surcharge_share += sc.asst_sc * kc;
+      const d = per.get(sc.doer); if (d) { d.surcharge_share += sc.doer_sc * kc; if (T) T('sc', sc.doer, sc.doer_sc * kc, { v, i }); }
+      const hp = sc.helper && per.get(sc.helper); if (hp) { hp.surcharge_share += sc.asst_sc * kc; if (T) T('sc', sc.helper, sc.asst_sc * kc, { v, i }); }
     }
     const scFull = sc ? Math.round(sc.full * kf) : 0; // doanh số phần phụ thu của dòng → theo người làm dòng
     const g = m.by_group[i.grp] != null ? i.grp : 'Khác';
@@ -529,13 +533,13 @@ function salesReport(from, to, user) {
         const e2 = m.hold_list.find((h) => h.id === v.id);
         if (e2) e2.amount += heldLine; else m.hold_list.push({ id: v.id, code: v.code, date: v.date, customer_id: v.customer_id, name: c.name, phone: c.phone, amount: heldLine });
       }
-      m.sales += net + scFull; m.gift_sales += net * gr; m.family_sales += net * fr; m.main_commission += (i.commission || 0) * kc;
+      m.sales += net + scFull; m.gift_sales += net * gr; m.family_sales += net * fr; m.main_commission += (i.commission || 0) * kc; if (T) T('line', i.staff_id, (i.commission || 0) * kc, { v, i });
       if (!helped.has(v.id + ':' + i.staff_id)) { helped.add(v.id + ':' + i.staff_id); if (inRange.has(v.id)) m.main_count++; }
     }
     // Người phụ riêng của dòng
     const la = i.assistant_id > 0 && per.get(i.assistant_id);
     if (la) {
-      la.assist_sales += net; la.assistant_commission += (i.asst_commission || 0) * kc;
+      la.assist_sales += net; la.assistant_commission += (i.asst_commission || 0) * kc; if (T) T('lasst', i.assistant_id, (i.asst_commission || 0) * kc, { v, i });
       if (!helped.has(v.id + ':a' + i.assistant_id)) { helped.add(v.id + ':a' + i.assistant_id); if (i.assistant_id !== v.assistant_id && inRange.has(v.id)) la.assist_count++; }
     }
   }
@@ -543,9 +547,9 @@ function salesReport(from, to, user) {
   for (const c of cards) {
     const sh = c.consultant_id ? c.seller_share : 100;
     const s = per.get(c.seller_id);
-    if (s) { if (c.price > 0) s.cards_count++; s.cards_amount += Math.round((c.price * sh) / 100); s.card_commission += c.commission; }
+    if (s) { if (c.price > 0) s.cards_count++; s.cards_amount += Math.round((c.price * sh) / 100); s.card_commission += c.commission; if (T) T('card', c.seller_id, c.commission, { c }); }
     const k = c.consultant_id && per.get(c.consultant_id);
-    if (k) { if (c.price > 0) k.cards_count++; k.cards_amount += c.price - Math.round((c.price * sh) / 100); k.card_commission += c.consultant_commission; }
+    if (k) { if (c.price > 0) k.cards_count++; k.cards_amount += c.price - Math.round((c.price * sh) / 100); k.card_commission += c.consultant_commission; if (T) T('card', c.consultant_id, c.consultant_commission, { c }); }
   }
   let rows = [...per.values()].map((r) => ({ ...r, sales: Math.round(r.sales), assist_sales: Math.round(r.assist_sales), main_commission: Math.round(r.main_commission), assistant_commission: Math.round(r.assistant_commission),
       surcharge_share: Math.round(r.surcharge_share), product_commission: Math.round(r.product_commission),
