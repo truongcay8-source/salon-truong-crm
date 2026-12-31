@@ -109,10 +109,14 @@ test('luồng chính và phân quyền', async () => {
   assert.equal((await duong.post('/visits', { customer_id: ids.lan, main_staff_id: staff['Dương'], items: [{ service_id: nhuom.id }], card_id: ids.card, card_paid: 5000000 })).status, 400, 'vượt số dư thẻ');
   assert.equal((await duong.post('/visits', { date: '2020-01-01', customer_id: ids.lan, main_staff_id: staff['Dương'], items: [{ service_id: nhuom.id }], payment_method: 'Tiền mặt' })).status, 403, 'nhân viên không ghi lùi ngày');
 
-  // Hóa đơn: thợ làm lượt xem được, người khác không
+  // Hóa đơn: thợ làm lượt xem được; hóa đơn HÔM NAY người khác cũng xem được để chốt ca (Vinh 31/12) nhưng không thấy hoa hồng / giá cốt
   r = await duong.get(`/visits/${ids.visit}/receipt`);
   assert.equal(r.status, 200); assert.equal(r.data.visit.total, 1600000); assert.equal(r.data.card_balance, 1200000); assert.ok(r.data.salon.name);
-  assert.equal((await thu.get(`/visits/${ids.visit}/receipt`)).status, 403);
+  assert.equal(r.data.visit.cost, null, 'nhân viên không thấy giá cốt kể cả lượt của mình');
+  r = await thu.get(`/visits/${ids.visit}/receipt`);
+  assert.equal(r.status, 200); assert.equal(r.data.visit.total, 1600000);
+  assert.equal(r.data.visit.main_commission, null); assert.equal(r.data.visit.cost, null);
+  assert.ok(r.data.visit.items.every((i) => i.commission == null && i.asst_commission == null));
 
   // Hủy lịch: bắt buộc lý do, hiện ở nhắc "mời đặt lại", đánh dấu đã mời
   const apptId = (await thu.get(`/appointments?from=${tomorrow}`)).data[0].id;

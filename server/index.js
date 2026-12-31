@@ -799,9 +799,19 @@ app.post('/api/visits/:id/restore', OWNER, (req, res) => {
 app.get('/api/visits/:id/receipt', (req, res) => {
   const v = L.getVisit(int(req.params.id));
   if (!v || v.status !== 'done') throw new HttpError(404, 'Không tìm thấy lượt làm');
-  if (L.maskVisitMoney(v, req.user).masked) throw new HttpError(403, 'Chỉ thợ làm lượt này hoặc quản lý mới xem được hóa đơn');
+  let out = v;
+  if (req.user.role !== 'owner') {
+    // Vinh 31/12: hóa đơn của HÔM NAY ai cũng xem được để chốt ca; ngày khác chỉ người làm lượt đó
+    const mine = !L.maskVisitMoney(v, req.user).masked;
+    if (!mine && v.date !== today()) throw new HttpError(403, 'Chỉ thợ làm lượt này hoặc quản lý mới xem được hóa đơn');
+    out = L.maskVisitMoney(v, req.user);
+    if (!mine) {
+      out = { ...v, cost: null, materials: (v.materials || []).map((m) => ({ ...m, unit_cost: null })), items: (v.items || []).map((i) => ({ ...i, commission: null, asst_commission: null, commission_rate: null })) };
+      for (const k of ['main_commission', 'assistant_commission', 'surcharge_main', 'surcharge_assist']) out[k] = null;
+    }
+  }
   const s = getSettings();
-  res.json({ visit: v, card_balance: v.card_id ? L.cardBalance(v.card_id) : null,
+  res.json({ visit: out, card_balance: v.card_id ? L.cardBalance(v.card_id) : null,
     salon: { name: s.salon_name, address: s.salon_address, phone: s.salon_phone, bank_info: s.bank_info, footer: s.receipt_footer } });
 });
 // Phiếu lưu tạm / chờ trả chung hôm nay, chưa thu đồng nào → thu ngân (ai cũng được) mở lại sửa + thanh toán

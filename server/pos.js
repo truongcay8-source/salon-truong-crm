@@ -1,7 +1,7 @@
 'use strict';
 // Thu ngân: ai cũng làm được (xem khách chờ / đang phục vụ / đã thu trong ngày, bấm Thanh toán).
-// Kết ca: người đóng ca đếm tiền mặt trong két rồi nhập số – KHÔNG thấy số máy tính (đếm mù, chống gian lận);
-// chỉ Lãnh đạo thấy tiền máy tính và số lệch.
+// Kết ca (Vinh 31/12): mọi người xem được tiền mặt / chuyển khoản / tổng tiền HÔM NAY + từng phiếu trong ngày để chốt ca;
+// số lệch của từng lần kết ca và lịch sử kết ca vẫn chỉ Lãnh đạo thấy.
 const { db, audit, getSettings } = require('./db');
 const L = require('./logic');
 const { bad, int } = L;
@@ -71,8 +71,30 @@ function expectedCash(date) {
   return { advances, advance_rows: advRows, float, target, topup, visits, tips, cards, debts, income, spent, spent_rows: spentRows, reimb, lent, swap_rows: swapRows, total, keep: Math.min(total, target), handover: Math.max(0, total - target), short: Math.max(0, target - total), invoices: n };
 }
 
+// Từng phiếu trong ngày để đối chiếu khi chốt ca: hóa đơn (tách TM / CK / thẻ / tip), thu nợ, bán thẻ
+function slips(date) {
+  const cash = cashName();
+  const inv = db.prepare(`SELECT v.id, v.code, v.time, v.total, v.cash_paid, v.card_paid, v.payment_method, v.pay2_method, v.pay2_amount, v.tip, v.debt, v.note, v.group_pay,
+      COALESCE(c.name,'') name FROM visits v LEFT JOIN customers c ON c.id=v.customer_id WHERE v.status='done' AND v.date=? ORDER BY v.time, v.id`).all(date).map((v) => {
+    const p2 = v.pay2_method && v.pay2_amount ? v.pay2_amount : 0;
+    const parts = {};
+    const add = (m, a) => { if (m && a > 0) parts[m] = (parts[m] || 0) + a; };
+    add(v.payment_method, (v.cash_paid || 0) - p2);
+    add(v.pay2_method, p2);
+    const unpaid = !v.payment_method && (v.cash_paid || 0) > 0 ? v.cash_paid : 0; // ô sổ chưa thanh toán
+    return { id: v.id, code: v.code, time: v.time, name: v.name, total: v.total, parts, card_paid: v.card_paid || 0, tip: v.tip || 0, tip_method: v.payment_method || '',
+      debt: v.debt || 0, unpaid, group_pay: v.group_pay ? 1 : 0 };
+  });
+  const debts = db.prepare(`SELECT p.amount, p.method, v.code, COALESCE(c.name,'') name FROM debt_payments p JOIN visits v ON v.id=p.visit_id LEFT JOIN customers c ON c.id=v.customer_id
+    WHERE v.status='done' AND p.kind='pay' AND p.date=? ORDER BY p.id`).all(date);
+  const cards = db.prepare(`SELECT k.code, k.price, k.payment_method method, COALESCE(c.name,'') name FROM cards k LEFT JOIN customers c ON c.id=k.customer_id
+    WHERE k.sold_at=? AND k.price>0 ORDER BY k.id`).all(date);
+  return { invoices: inv, debts, cards, cash };
+}
+
 function board(date, user) {
-  const seeMoney = user.role === 'owner'; // Vinh 26/11: tiền lượt người khác chỉ Lãnh đạo thấy
+  // Vinh 31/12: ở Thu ngân ai cũng thấy tiền từng phiếu của HÔM NAY để chốt ca (ngày khác chỉ Lãnh đạo)
+  const seeMoney = user.role === 'owner' || date === L.today();
   const appts = db.prepare(`SELECT a.id, a.time, a.status, a.service, a.visit_id, a.staff_id, a.assistant_id, a.customer_id, a.pay_note,
       COALESCE(c.name, a.guest_name) name, COALESCE(c.phone, a.guest_phone) phone, c.code customer_code, u.full_name staff_name, v.id v_live, v.cash_paid v_cash, v.card_paid v_card, v.total visit_total, v.code visit_code, v.payment_method, v.group_pay v_group, v.main_staff_id v_main, v.assistant_id v_asst
     FROM appointments a LEFT JOIN customers c ON c.id=a.customer_id LEFT JOIN users u ON u.id=a.staff_id LEFT JOIN visits v ON v.id=a.visit_id AND v.status='done'
@@ -104,13 +126,17 @@ function board(date, user) {
     FROM cards c WHERE c.customer_id=? AND c.sale_type='gift' AND c.status='active'`);
   for (const k of ['waiting', 'serving', 'unpaid']) for (const a of out[k]) if (a.customer_id) a.gift_left = giftLeft.get(a.customer_id).s || 0;
   out.closes = db.prepare('SELECT k.id, k.created_at, u.full_name user_name FROM cash_closes k LEFT JOIN users u ON u.id=k.user_id WHERE k.date=? ORDER BY k.id').all(date);
-  if (user.role === 'owner') {
+  if (user.role === 'owner' || date === L.today()) {
+    // Tiền két + tổng tiền cả ngày: Lãnh đạo xem mọi ngày, nhân viên/quản lý xem hôm nay để chốt ca (Vinh 31/12)
     const e = expectedCash(date);
-    out.cash = e;
-    // Tổng tiền cả ngày (chỉ Lãnh đạo): doanh số, theo hình thức trả, trừ thẻ, chưa trả, bán thẻ, tip
+    // Ứng lương: nhân viên chỉ thấy tổng tiền rút khỏi két, không thấy ai ứng bao nhiêu
+    out.cash = user.role === 'owner' ? e : { ...e, advance_rows: [] };
     const sm = L.salesReport(date, date, { role: 'owner' }).summary;
     out.totals = { visits: sm.visits, sales: sm.service_sales, by_method: sm.by_method, paid_by_card: sm.paid_by_card, paid_by_gift: sm.paid_by_gift,
       unpaid: sm.unpaid, card_sales: sm.card_sales, tips: sm.tips, money_in: sm.money_in, cash_lent: sm.cash_lent || 0 };
+    out.slips = slips(date);
+  }
+  if (user.role === 'owner') {
     out.closes = db.prepare('SELECT k.*, u.full_name user_name FROM cash_closes k LEFT JOIN users u ON u.id=k.user_id WHERE k.date=? ORDER BY k.id').all(date)
       .map((k) => ({ ...k, detail: k.detail ? JSON.parse(k.detail) : null, diff: k.counted - k.expected }));
   }
