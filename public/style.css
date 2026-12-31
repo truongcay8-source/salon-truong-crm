@@ -640,3 +640,12 @@ table.iss td{vertical-align:top}
 @media (max-width: 640px) { .sheet .ev .mny { flex: none; overflow: visible; } }
 .sheet .ev .tm { color: var(--brand); font-weight: 700; }
 .ev.pay-ck .tm, .ev.pay-debt .tm { color: inherit; }
+
+/* Hoa hồng theo dịch vụ (31/12) */
+.hh-tbl td:first-child, .hh-tbl th:first-child { position: sticky; left: 0; background: var(--surface); z-index: 1; min-width: 140px; white-space: normal; }
+.hh-tbl tr.hh-g td { background: var(--surface-2); cursor: pointer; border-top: 1px solid var(--line); }
+.hh-tbl tr.hh-s td:first-child { padding-left: 22px; }
+.hh-tbl td.num .small { font-size: 11px; line-height: 1.1; }
+.hh-tbl tfoot td { border-top: 2px solid var(--line); background: var(--surface-2); }
+@media (max-width: 640px) { .hh-tbl td:first-child, .hh-tbl th:first-child { min-width: 104px; font-size: 13px; } .hh-tbl td, .hh-tbl th { padding-left: 5px; padding-right: 5px; } }
+.hh-tbl tfoot td:first-child, .hh-tbl tr.hh-g td:first-child { background: var(--surface-2); }

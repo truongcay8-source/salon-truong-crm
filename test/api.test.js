@@ -614,3 +614,22 @@ test('31/12: dịch vụ chăm sóc đang 0% → 30% (1 lần), báo HH tăng t�
   const r2 = await vinh.post('/visits', { customer_id: cust, main_staff_id: staff['Dương'], items: [{ name: 'Massage vai gáy', price: 50000, grp: 'Gội & chăm sóc' }], payment_method: 'Tiền mặt', force: true });
   assert.equal(db.prepare('SELECT commission_rate FROM visit_items WHERE visit_id=?').get(r2.data.id).commission_rate, 0.3);
 });
+
+test('bảng hoa hồng theo dịch vụ khớp Tổng HH trang Doanh số', async () => {
+  const vinh = client(); await vinh.post('/login', { username: 'vinh', password: 'moi-vinh' });
+  const thu = client(); await thu.post('/login', { username: 'thu', password: 'moi-thu' });
+  const q = '?from=2000-01-01&to=2100-12-31';
+  const sales = (await vinh.get('/reports/sales' + q)).data;
+  const hh = (await vinh.get('/reports/commission-by-service' + q)).data;
+  assert.ok(hh.rows.length > 0);
+  for (const r of sales.rows) {
+    const s = hh.staff.find((x) => x.user_id === r.user_id);
+    assert.equal(s.total, r.total_commission);
+    assert.ok(Math.abs(s.sum_cells - r.total_commission) <= hh.rows.length, `${r.name}: ô ${s.sum_cells} vs tổng ${r.total_commission}`);
+    // Tổng các dòng chi tiết = số trong ô
+    for (const row of hh.rows) { const c = row.cells[r.user_id]; if (c) assert.ok(Math.abs(c.lines.reduce((a, l) => a + l.hh, 0) - c.amount) <= c.lines.length); }
+  }
+  const mine = (await thu.get('/reports/commission-by-service' + q)).data;
+  assert.equal(mine.staff.length, 1, 'nhân viên chỉ thấy cột của mình');
+  for (const row of mine.rows) assert.deepEqual(Object.keys(row.cells), [String(mine.staff[0].user_id)]);
+});

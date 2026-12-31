@@ -999,6 +999,13 @@ app.get('/api/reports/sales', (req, res) => {
   if (req.user.role !== 'owner') rep.summary = null;
   res.json(rep);
 });
+// Hoa hồng từng bạn theo từng dịch vụ (Vinh 31/12): Lãnh đạo xem cả tiệm, nhân viên chỉ cột của mình
+app.get('/api/reports/commission-by-service', (req, res) => {
+  const t = today();
+  const from = L.isDate(req.query.from) ? req.query.from : t.slice(0, 8) + '01';
+  const to = L.isDate(req.query.to) ? req.query.to : t;
+  res.json(require('./hhservice').report(from, to, req.user));
+});
 // Bấm vào số trong bảng "Theo nhân viên" → các dòng hóa đơn tạo nên số đó (để tra soát, sửa người làm từng dòng)
 app.get('/api/reports/sales-lines', (req, res) => {
   const t = today();
