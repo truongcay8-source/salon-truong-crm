@@ -501,10 +501,10 @@ test('thu ngân: ai cũng thu được, trả 2 cách, kết ca đếm mù – c
   const ap = (await s.post('/appointments', { customer_id: cid, date: today, time: '23:50', staff_id: duong, service: 'Cắt' })).data.id;
   let b = (await s.get('/pos')).data;
   assert.ok(b.waiting.some((a) => a.id === ap));
-  // Vinh 31/12: nhân viên xem tiền két + tổng tiền hôm nay để chốt ca; không thấy ai ứng lương bao nhiêu
-  assert.ok(b.cash && typeof b.cash.total === 'number', 'nhân viên thấy tiền két hôm nay');
-  assert.ok(b.totals && b.slips, 'nhân viên thấy tổng tiền + từng phiếu hôm nay');
-  assert.deepEqual(b.cash.advance_rows, []);
+  // Vinh 31/12 (chốt lại): đếm mù – nhân viên không thấy tiền két / tổng tiền mặt / tổng ngày, chỉ thấy chuyển khoản hôm nay
+  assert.equal(b.cash, undefined, 'nhân viên không thấy tiền két');
+  assert.equal(b.totals, undefined); assert.equal(b.slips, undefined);
+  assert.ok(b.transfer, 'nhân viên thấy chuyển khoản hôm nay');
   assert.equal((await s.post('/pos/checkin/' + ap)).status, 200);
   b = (await s.get('/pos')).data;
   assert.ok(b.serving.some((a) => a.id === ap));
@@ -523,8 +523,9 @@ test('thu ngân: ai cũng thu được, trả 2 cách, kết ca đếm mù – c
   const k = (await s.post('/pos/close', { counted: '100.000' })).data;
   assert.equal(k.expected, undefined); assert.equal(k.diff, undefined);
   b = (await s.get('/pos')).data;
-  const sl = b.slips.invoices.find((x) => x.id === r.data.id);
-  assert.deepEqual(sl.parts, { 'Tiền mặt': 300000, 'Chuyển khoản': 200000 }); assert.equal(sl.tip, 50000);
+  assert.ok(b.transfer.rows.some((x) => x.id === r.data.id && x.method === 'Chuyển khoản' && x.amount === 200000), 'thấy khoản CK của hóa đơn');
+  assert.ok(b.transfer.rows.every((x) => x.method !== 'Tiền mặt'), 'không có dòng tiền mặt');
+  assert.ok(!JSON.stringify(b.transfer).includes('Tiền mặt'));
   assert.ok(b.paid.find((a) => a.id === ap).visit_total === 500000, 'thấy tiền từng phiếu hôm nay');
   assert.ok(b.closes.every((x) => x.diff === undefined && x.counted === undefined), 'nhân viên không thấy số lệch kết ca');
   const ko = (await o.post('/pos/close', { counted: String(exp.total) })).data;
@@ -1038,7 +1039,7 @@ test('Quyền tiền: quản lý chỉ thấy doanh số của mình, không th�
   assert.equal(rep.summary, null); assert.ok(rep.rows.every((r) => r.user_id === (me.user || me).id));
   const pos = (await m.get('/pos?date=2026-01-02')).data;
   assert.notEqual(pos.date, '2026-01-02', 'quản lý chỉ xem Thu ngân hôm nay');
-  assert.ok(pos.totals, 'quản lý xem tổng tiền hôm nay để chốt ca'); assert.ok(pos.closes.every((x) => x.diff === undefined));
+  assert.equal(pos.totals, undefined, 'quản lý không thấy tổng tiền ngày'); assert.equal(pos.cash, undefined); assert.ok(pos.transfer);
 });
 
 test('1 két: kết ca trừ chi lấy từ két, để lại quỹ, phần vượt nộp chủ', async () => {
