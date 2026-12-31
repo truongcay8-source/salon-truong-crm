@@ -263,7 +263,10 @@ app.put('/api/services/:id', MGR, (req, res) => {
   const v = serviceInput(req.body);
   db.prepare('UPDATE services SET name=?,price=?,grp=?,commission_rate=?,active=? WHERE id=?').run(...v, int(req.params.id));
   audit(req.user.id, 'update_service', 'service', int(req.params.id), req.body);
-  res.json({ ok: true });
+  // Lãnh đạo tick "áp cho hóa đơn tháng chưa chốt" → các dòng đã thu lấy % mới, tính lại HH
+  let applied = null;
+  if (req.body.apply_past && req.user.role === 'owner') applied = require('./hhcheck').applyRate(int(req.params.id));
+  res.json({ ok: true, applied });
 });
 app.get('/api/card-types', (req, res) => res.json(db.prepare('SELECT * FROM card_types ORDER BY price').all()));
 function cardTypeInput(b) {
@@ -1126,6 +1129,7 @@ app.get('/api/dashboard', (req, res) => {
 staffMod.mount(app, { MGR, OWNER });
 require('./tips').mount(app, { MGR, OWNER });
 require('./payroll').mount(app, { OWNER }); // Bảng lương: chỉ Lãnh đạo
+require('./hhcheck').mount(app, { OWNER }); // Dò dịch vụ chưa có hoa hồng: chỉ Lãnh đạo
 require('./advances').mount(app, { OWNER }); // Sổ ứng lương trong tháng: chỉ Lãnh đạo
 require('./finance').mount(app, { OWNER });
 require('./pos').mount(app, { OWNER, MGR }); // Thu ngân + kết ca: ai cũng dùng được, chỉ Lãnh đạo xem tiền lệch // Báo cáo tài chính (lãi/lỗ): chỉ Lãnh đạo

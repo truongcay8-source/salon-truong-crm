@@ -558,3 +558,36 @@ test('đặt lại MK: mở khóa sai 5 lần, bỏ khoảng trắng, bắt đ�
   assert.equal((await c.get('/customers')).status, 403);
   assert.equal((await c.post('/me/password', { old_password: '482913', new_password: 'thoai-moi' })).status, 200);
 });
+
+test('dò dịch vụ chưa có hoa hồng: đặt % → tính lại HH hóa đơn tháng chưa chốt', async () => {
+  const vinh = client(); await vinh.post('/login', { username: 'vinh', password: 'moi-vinh' });
+  const staff = Object.fromEntries((await vinh.get('/staff')).data.map((s) => [s.full_name, s.id]));
+  const cust = db.prepare('SELECT id FROM customers WHERE deleted=0 ORDER BY id LIMIT 1').get().id;
+  let sv = (await vinh.get('/services')).data.find((x) => x.name === 'Massage đầu test');
+  if (!sv) { await vinh.post('/services', { name: 'Massage đầu test', price: 80000, grp: 'Gội & chăm sóc', commission_rate: 0 }); sv = (await vinh.get('/services')).data.find((x) => x.name === 'Massage đầu test'); }
+  const r = await vinh.post('/visits', { customer_id: cust, main_staff_id: staff['Thoại'], items: [{ service_id: sv.id }, { name: 'Massage vai gáy', price: 50000, grp: 'Gội & chăm sóc' }], payment_method: 'Tiền mặt', force: true });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  let hc = (await vinh.get('/commission-check')).data;
+  assert.ok(hc.zero.find((x) => x.id === sv.id && x.n >= 1));
+  assert.ok(hc.loose.find((x) => x.name === 'Massage vai gáy'));
+  // nhân viên không xem được
+  const thoaiC = client(); await thoaiC.post('/login', { username: 'thoai', password: 'thoai-moi' });
+  assert.equal((await thoaiC.get('/commission-check')).status, 403);
+  // đặt 10% cho dịch vụ → dòng hóa đơn tính lại
+  let a = (await vinh.post('/commission-check/apply', { service_id: sv.id, commission_rate: 0.1 })).data;
+  assert.ok(a.visits >= 1);
+  const it = db.prepare('SELECT * FROM visit_items WHERE visit_id=? AND service_id=?').get(r.data.id, sv.id);
+  assert.equal(it.commission_rate, 0.1); assert.equal(it.commission, 8000);
+  // dòng ghi tay → tạo dịch vụ mới 20%
+  a = (await vinh.post('/commission-check/link', { name: 'Massage vai gáy', grp: 'Gội & chăm sóc', commission_rate: 0.2 })).data;
+  assert.equal(a.lines >= 1, true);
+  const it2 = db.prepare("SELECT * FROM visit_items WHERE visit_id=? AND name='Massage vai gáy'").get(r.data.id);
+  assert.equal(it2.service_id, a.service_id); assert.equal(it2.commission, 10000);
+  assert.equal(db.prepare('SELECT main_commission FROM visits WHERE id=?').get(r.data.id).main_commission, 18000);
+  hc = (await vinh.get('/commission-check')).data;
+  assert.ok(!hc.zero.find((x) => x.id === sv.id)); assert.ok(!hc.loose.find((x) => x.name === 'Massage vai gáy'));
+  // sửa % ở form Dịch vụ & giá + tick áp hóa đơn cũ
+  const u = await vinh.put('/services/' + sv.id, { name: sv.name, price: 80000, grp: sv.grp, commission_rate: 0.15, active: 1, apply_past: true });
+  assert.ok(u.data.applied.visits >= 1);
+  assert.equal(db.prepare('SELECT commission FROM visit_items WHERE id=?').get(it.id).commission, 12000);
+});
