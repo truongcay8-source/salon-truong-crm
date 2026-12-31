@@ -638,3 +638,5 @@ table.iss td{vertical-align:top}
 .sheet .ev .mny { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 640px) { .sheet .ev .mny .debt { display: none; } }
 @media (max-width: 640px) { .sheet .ev .mny { flex: none; overflow: visible; } }
+.sheet .ev .tm { color: var(--brand); font-weight: 700; }
+.ev.pay-ck .tm, .ev.pay-debt .tm { color: inherit; }

@@ -1252,16 +1252,18 @@ function sheetShell() {
 const payCls = (tag, note) => tag === 'debt' || (!tag && note === 'Chưa thanh toán') ? ' pay-debt' : tag === 'ck' || (!tag && /khoản/i.test(note || '')) ? ' pay-ck' : tag === 'cash' ? ' pay-cash' : '';
 // Dòng tiền trên ô: "685k +tip 50k", nợ thì ghi "nợ 200k"
 const evMny = (total, tip, debt) => total == null ? '' : `<div class="small mny"><b>${kMoney(total)}</b>${tip ? ` <span class="tip">+tip ${kMoney(tip)}</span>` : ''}${debt > 0 ? ` <span class="debt">nợ ${kMoney(debt)}</span>` : ''}</div>`;
+// Giờ trong ô (Vinh 31/12): đúng giờ dòng (9:00, 9:30) thì bỏ vì cột Giờ đã có; lệch dòng (9:45) chỉ ghi phút "45" → nhường chỗ cho tên khách
+const evTm = (t) => { const m = String(t || '').match(/:(\d\d)$/); return m && m[1] !== '00' && m[1] !== '30' ? `<b class="tm">${m[1]}</b> ` : ''; };
 // Ô kiểu trang tính (Vinh 31/12): mỗi lịch 1 dòng ngang, chữ dài thì cắt "…", bấm vào xem đủ
 const evTitle = (a, svc, paid) => [`${a.time} ${a.name}`, svc, paid && a.visit_total != null ? `${money(a.visit_total)}${a.visit_tip ? ' + tip ' + money(a.visit_tip) : ''}${a.visit_debt > 0 ? ' · nợ ' + money(a.visit_debt) : ''}` : '', a.overlap ? 'Trùng giờ với: ' + a.overlap.join(', ') : ''].filter(Boolean).join('\n');
 const evAppt = (a) => {
   const dead = ['cancelled', 'noshow'].includes(a.status);
   const paid = a.visit_id && a.v_live;
   const svc = paid ? a.visit_services_staff || a.visit_services : a.service;
-  return `<div class="ev ${a.status}${a.overlap ? ' clash' : ''}${dead ? '' : payCls(paid ? a.pay_tag : null, a.pay_note)}" data-ap="${a.id}" title="${esc(dead ? 'Lịch đã hủy – bấm để đặt khách khác vào giờ này' : evTitle(a, svc, paid))}"><div class="l1">${a.overlap ? '<span class="clash-i">⚠<span class="hide-m"> trùng giờ</span></span> ' : ''}<b class="${/:(00|30)$/.test(a.time || '') ? 'tm-slot' : ''}">${esc(a.time)}</b>${!dead ? `<span class="hide-m small">–${fromMin(toMin(a.time) + Math.max(15, Number(a.duration) || 60))}</span>` : ''} ${esc(a.name)}${a.grp ? ' <span title="Đi cùng người nhà">👨‍👩‍👧</span>' : ''}</div>${!dead && svc ? `<div class="small svc">${esc(svc)}</div>` : ''}${!dead && paid ? evMny(a.visit_total, a.visit_tip, a.visit_debt) : ''}</div>`;
+  return `<div class="ev ${a.status}${a.overlap ? ' clash' : ''}${dead ? '' : payCls(paid ? a.pay_tag : null, a.pay_note)}" data-ap="${a.id}" title="${esc(dead ? 'Lịch đã hủy – bấm để đặt khách khác vào giờ này' : evTitle(a, svc, paid))}"><div class="l1">${a.overlap ? '<span class="clash-i" title="Trùng giờ">⚠</span> ' : ''}${evTm(a.time)}${esc(a.name)}${a.grp ? ' <span title="Đi cùng người nhà">👨‍👩‍👧</span>' : ''}</div>${!dead && svc ? `<div class="small svc">${esc(svc)}</div>` : ''}${!dead && paid ? evMny(a.visit_total, a.visit_tip, a.visit_debt) : ''}</div>`;
 };
-const evVisit = (v, t) => `<div class="ev done${payCls(v.pay_tag)}" data-vv="${v.customer_id}"><div class="l1"><b>✓${t ? ' ' + esc(v.time || '') : ''}</b> ${esc(v.customer_name)}</div><div class="small svc">${esc(v.services_staff || v.services || '')}</div>${evMny(v.total, v.tip_all, v.debt)}</div>`;
-const evHelp = (h) => `<div class="ev help" data-vv="${h.customer_id}" title="Dòng dịch vụ trong phiếu của ${esc(staffName(h.main_staff_id))} – tiền tính ở phiếu đó"><b>↪ ${esc(h.time || '')}</b> ${esc(h.customer_name)}<div class="small svc">${esc(h.lines.join(' + '))} · phiếu ${esc(staffName(h.main_staff_id))}</div></div>`;
+const evVisit = (v, t) => `<div class="ev done${payCls(v.pay_tag)}" data-vv="${v.customer_id}"><div class="l1">${t ? evTm(v.time) : ''}${esc(v.customer_name)}</div><div class="small svc">${esc(v.services_staff || v.services || '')}</div>${evMny(v.total, v.tip_all, v.debt)}</div>`;
+const evHelp = (h) => `<div class="ev help" data-vv="${h.customer_id}" title="Dòng dịch vụ trong phiếu của ${esc(staffName(h.main_staff_id))} – tiền tính ở phiếu đó">↪ ${evTm(h.time)}${esc(h.customer_name)}<div class="small svc">${esc(h.lines.join(' + '))} · phiếu ${esc(staffName(h.main_staff_id))}</div></div>`;
 // 1 ngày = 1 <tbody>: dòng tiêu đề ngày (dính trên khi kéo) + mỗi 30 phút 1 dòng
 function sheetDay(sc, cols) {
   const date = sc.date, live = (a) => !['cancelled', 'noshow'].includes(a.status);
