@@ -416,7 +416,7 @@ app.post('/api/customers/:id/contact', (req, res) => {
 });
 // Thông tin nhanh khi chọn khách ở phiếu thu / đặt lịch: thợ phụ trách, công thức, lưu ý tóc
 app.get('/api/customers/:id/brief', (req, res) => {
-  const c = db.prepare(`SELECT c.id, c.code, c.name, c.staff_id, c.formula, c.formula_at, c.hair_notes, s.full_name staff_name, f.full_name formula_by_name
+  const c = db.prepare(`SELECT c.id, c.code, c.name, c.gender, c.staff_id, c.formula, c.formula_at, c.hair_notes, s.full_name staff_name, f.full_name formula_by_name
     FROM customers c LEFT JOIN users s ON s.id=c.staff_id LEFT JOIN users f ON f.id=c.formula_by WHERE c.id=? AND c.deleted=0`).get(int(req.params.id));
   if (!c) throw new HttpError(404, 'Không tìm thấy khách');
   c.warranties = require('./warranty').active(today(), c.id);

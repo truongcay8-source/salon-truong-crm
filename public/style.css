@@ -569,3 +569,10 @@ table.iss td{vertical-align:top}
   .main:has(#sheet) .top { margin-bottom: 6px; }
   .main:has(#sheet) .top h2 { font-size: 19px; }
 }
+/* Ô đang có khách theo thời lượng lịch (45' / 60' / 120'…) */
+.sched.sheet td.busy { background: color-mix(in srgb, var(--brand) 10%, transparent); }
+.sched.sheet td.busy-h { background: linear-gradient(to bottom, color-mix(in srgb, var(--brand) 10%, transparent) 50%, transparent 50%); }
+.dur-chips { margin-top: 6px; gap: 4px; }
+.dur-chips .chip, .free-t .chip { cursor: pointer; min-height: 32px; padding: 4px 10px; font-size: 13px; border: 1px solid var(--line); background: var(--surface); }
+.dur-chips .chip.on, .free-t .chip.on { background: var(--brand); color: #fff; border-color: var(--brand); }
+.free-t { display: flex; flex-wrap: wrap; gap: 4px; max-height: 132px; overflow-y: auto; }

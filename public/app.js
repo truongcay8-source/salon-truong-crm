@@ -1217,7 +1217,7 @@ function sheetShell() {
 }
 const evAppt = (a) => {
   const dead = ['cancelled', 'noshow'].includes(a.status);
-  return `<div class="ev ${a.status}${a.overlap ? ' clash' : ''}" data-ap="${a.id}" title="${dead ? 'Lịch đã hủy – bấm để đặt khách khác vào giờ này' : a.overlap ? 'Trùng giờ với: ' + esc(a.overlap.join(', ')) : ''}">${a.overlap ? '<span class="clash-i">⚠<span class="hide-m"> trùng giờ</span></span> ' : ''}<b>${esc(a.time)}</b> ${esc(a.name)}${a.grp ? ' <span title="Đi cùng người nhà">👨‍👩‍👧</span>' : ''}${!dead && (a.visit_services || a.service) ? `<div class="small svc">${esc(a.visit_services || a.service)}</div>` : ''}${evMoney(a)}</div>`;
+  return `<div class="ev ${a.status}${a.overlap ? ' clash' : ''}" data-ap="${a.id}" title="${dead ? 'Lịch đã hủy – bấm để đặt khách khác vào giờ này' : a.overlap ? 'Trùng giờ với: ' + esc(a.overlap.join(', ')) : ''}">${a.overlap ? '<span class="clash-i">⚠<span class="hide-m"> trùng giờ</span></span> ' : ''}<b>${esc(a.time)}</b>${!dead ? `<span class="hide-m small">–${fromMin(toMin(a.time) + Math.max(15, Number(a.duration) || 60))}</span>` : ''} ${esc(a.name)}${a.grp ? ' <span title="Đi cùng người nhà">👨‍👩‍👧</span>' : ''}${!dead && (a.visit_services || a.service) ? `<div class="small svc">${esc(a.visit_services || a.service)}</div>` : ''}${evMoney(a)}</div>`;
 };
 const evVisit = (v, t) => `<div class="ev done" data-vv="${v.customer_id}"><b>✓${t ? ' ' + esc(v.time || '') : ''}</b> ${esc(v.customer_name)}<div class="small svc">${esc(v.services || '')}</div>${v.total != null ? `<div class="small svc"><b>${money(v.total)}</b></div>` : ''}</div>`;
 const evHelp = (h) => `<div class="ev help" data-vv="${h.customer_id}" title="Dòng dịch vụ trong phiếu của ${esc(staffName(h.main_staff_id))} – tiền tính ở phiếu đó"><b>↪ ${esc(h.time || '')}</b> ${esc(h.customer_name)}<div class="small svc">${esc(h.lines.join(' + '))} · phiếu ${esc(staffName(h.main_staff_id))}</div></div>`;
@@ -1247,8 +1247,12 @@ function sheetDay(sc, cols) {
       const vs = sc.visits.filter((v) => v.main_staff_id === c.id && toMin(v.time) != null && slot(toMin(v.time)) === t);
       const hs = helps.filter((x) => x.staff_id === c.id && toMin(x.time) != null && slot(toMin(x.time)) === t);
       const off = offOf(c.id, t);
+      // Ô bị lịch bắt đầu trước đó chiếm (theo thời lượng): tô nền để thấy ngay giờ còn trống
+      const cover = sc.appointments.filter((a) => a.staff_id === c.id && live(a) && toMin(a.time) != null && slot(toMin(a.time)) < t && toMin(a.time) + Math.max(15, Number(a.duration) || 60) > t)
+        .reduce((m, a) => Math.max(m, toMin(a.time) + Math.max(15, Number(a.duration) || 60)), 0);
+      const busy = cover ? (cover >= t + 30 ? ' busy' : ' busy-h') : '';
       const inner = ap.map(evAppt).join('') + vs.map((v) => evVisit(v, true)).join('') + hs.map(evHelp).join('');
-      return `<td class="${off ? 'offc' : ''}${c.id === S.me.id ? ' me' : ''}" data-slot="${fromMin(t)}|${c.id}">${inner || (off ? '<span class="small">Nghỉ</span>' : '')}</td>`;
+      return `<td class="${off ? 'offc' : ''}${c.id === S.me.id ? ' me' : ''}${busy}"${cover ? ` title="Đang có khách đến ${fromMin(cover)}"` : ''} data-slot="${fromMin(t)}|${c.id}">${inner || (off ? '<span class="small">Nghỉ</span>' : '')}</td>`;
     }).join('') + '</tr>';
   }
   return h + '</tbody>';
@@ -1351,6 +1355,18 @@ const matOptions = (kind, sel) => {
   const groups = [...new Set(list.map((m) => m.grp || 'Khác'))];
   return groups.map((g) => `<optgroup label="${esc(g)}">${list.filter((m) => (m.grp || 'Khác') === g).map((m) => `<option value="${m.id}" ${m.id === sel ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</optgroup>`).join('');
 };
+// Vinh 31/12: chọn nhanh thời lượng (khách nam 45', nữ 60'; hóa chất 120' là giả định, sửa được ở ô số)
+const DUR_PICK = [[45, 'Nam 45\''], [60, 'Nữ 60\''], [90, '90\''], [120, 'Hóa chất 120\'']];
+const DAY_START = 9 * 60, DAY_END = 21 * 60; // giờ mở – đóng cửa (giả định 9:00–21:00) để gợi ý giờ trống
+// Giờ còn trống của 1 thợ trong ngày cho lịch dài `dur` phút (bước 15'), bỏ lịch hủy + lịch đang sửa, tránh giờ nghỉ
+function freeStarts(sc, staffId, dur, skipId) {
+  const busy = sc.appointments.filter((x) => x.staff_id === staffId && ['booked', 'arrived'].includes(x.status) && x.id !== skipId && toMin(x.time) != null)
+    .map((x) => [toMin(x.time), toMin(x.time) + Math.max(15, Number(x.duration) || 60), x]);
+  for (const o of sc.offs.filter((o) => o.user_id === staffId && o.status === 'approved')) busy.push(o.from_time ? [toMin(o.from_time), toMin(o.to_time)] : [0, 24 * 60]);
+  const out = [];
+  for (let t = DAY_START; t + dur <= DAY_END; t += 15) if (!busy.some(([s0, e0]) => t < e0 && s0 < t + dur)) out.push(t);
+  return { out, busy };
+}
 const SVC_MIN = { 'Cắt': 45, 'Gội & chăm sóc': 30, 'Hóa chất': 120, 'Bán sản phẩm': 0 }; // thời lượng gợi ý
 function apptForm(a = {}, after, onSaved) {
   const isEdit = !!a.id;
@@ -1361,7 +1377,9 @@ function apptForm(a = {}, after, onSaved) {
     <div><label>Ngày</label><input type="date" name="date" value="${a.date || S.today}" required></div>
     <div><label>Giờ</label><input type="time" name="time" value="${a.time || '09:00'}" step="900" required></div>
     <div><label>Thợ làm chính</label><select name="staff_id">${staffOptions(a.staff_id, 'Chưa chọn')}</select></div>
-    <div><label>Thời lượng (phút)</label><input type="number" name="duration" value="${a.duration || 60}" min="15" step="15"></div>
+    <div><label>Thời lượng (phút)</label><input type="number" name="duration" value="${a.duration || 60}" min="15" step="15">
+      <div class="chips dur-chips">${DUR_PICK.map(([m, l]) => `<button type="button" class="chip" data-dur="${m}">${l}</button>`).join('')}</div></div>
+    <div class="full" id="freeT"></div>
     <div><label>Người nhận lịch</label><select name="taken_by">${(() => { const sel = a.taken_by || (isEdit ? null : S.me.id); const list = S.staff.filter((x) => x.active || x.id === sel);
       if (!list.some((x) => x.id === S.me.id)) list.unshift({ id: S.me.id, full_name: S.me.full_name });
       return '<option value="">Không rõ</option>' + list.map((x) => `<option value="${x.id}" ${x.id === sel ? 'selected' : ''}>${esc(x.full_name)}</option>`).join(''); })()}</select></div>
@@ -1373,8 +1391,10 @@ function apptForm(a = {}, after, onSaved) {
     <div class="err"></div><div class="modal-foot"><button type="button" class="btn" onclick="closeModal()">Hủy</button><button class="btn primary">Lưu lịch hẹn</button></div></form>`);
   bindPicker($('#af'), async (cid) => {
     const st = $('#af [name=staff_id]');
-    if (st.value) return;
-    try { const b = await api(`/customers/${cid}/brief`); if (b.staff_id) { st.value = b.staff_id; toast('Đã chọn thợ phụ trách: ' + b.staff_name); } } catch { /* bỏ qua */ }
+    try { const b = await api(`/customers/${cid}/brief`);
+      // Khách có ghi giới tính → gợi ý thời lượng (nam 45', nữ 60') khi chưa chọn dịch vụ
+      if (!a.id && !chosen.length && /^(Nam|Nữ)$/.test(b.gender || '')) { $('#af [name=duration]').value = b.gender === 'Nam' ? 45 : 60; drawFree(); }
+      if (!st.value && b.staff_id) { st.value = b.staff_id; toast('Đã chọn thợ phụ trách: ' + b.staff_name); drawFree(); } } catch { /* bỏ qua */ }
   });
   // Gõ SĐT khách mới: đã có trong danh bạ thì báo, lưu lịch sẽ tự gắn vào hồ sơ khách cũ
   const gp = $('#af [name=guest_phone]');
@@ -1391,13 +1411,37 @@ function apptForm(a = {}, after, onSaved) {
     $('#svcChips').innerHTML = (chosen.map((n, i) => `<span class="chip">${esc(n)}${svcPrice(n) ? ` <span class="price">${kMoney(svcPrice(n))}</span>` : ''}<button type="button" data-rm="${i}" aria-label="Bỏ">×</button></span>`).join('') || '<span class="small muted">Chưa chọn dịch vụ</span>')
       + (chosen.length ? `<span class="chip-total">Dự kiến: <b>${money(estTotal(chosen.join(' + ')))}</b></span>` : '');
     $$('[data-rm]', $('#svcChips')).forEach((b) => (b.onclick = () => { chosen.splice(Number(b.dataset.rm), 1); drawChips(); }));
-    const mins = chosen.reduce((t, n) => t + (SVC_MIN[(S.services.find((x) => x.name === n) || {}).grp] || 0), 0);
-    if (mins && !a.id) $('#af [name=duration]').value = Math.max(30, mins);
+    const mins = chosen.reduce((t, n) => { const g = (S.services.find((x) => x.name === n) || {}).grp;
+      return t + (g === 'Cắt' && /nữ/i.test(n) ? 60 : g === 'Cắt' && /nam/i.test(n) ? 45 : SVC_MIN[g] || 0); }, 0);
+    if (mins && !a.id) { $('#af [name=duration]').value = Math.max(30, mins); drawFree(); }
   };
+  // Thời lượng nhanh + giờ trống của thợ (bấm giờ để chọn)
+  const fDur = $('#af [name=duration]'), fTime = $('#af [name=time]'), fDate = $('#af [name=date]'), fStaff = $('#af [name=staff_id]');
+  const markDur = () => $$('[data-dur]', $('#af')).forEach((b) => b.classList.toggle('on', Number(b.dataset.dur) === Number(fDur.value)));
+  $$('[data-dur]', $('#af')).forEach((b) => (b.onclick = () => { fDur.value = b.dataset.dur; markDur(); drawFree(); }));
+  const scCache = {};
+  let freeSeq = 0;
+  async function drawFree() {
+    markDur();
+    const box = $('#freeT'); if (!box) return;
+    const sid = Number(fStaff.value), date = fDate.value, dur = Math.max(15, Number(fDur.value) || 60);
+    if (!sid || !date) { box.innerHTML = '<div class="small muted">Chọn thợ để xem giờ còn trống.</div>'; return; }
+    const seq = ++freeSeq;
+    const sc = scCache[date] || (scCache[date] = await api('/schedule?date=' + date).catch(() => null));
+    if (seq !== freeSeq || !sc) return;
+    const { out, busy } = freeStarts(sc, sid, dur, a.id);
+    const t0 = toMin(fTime.value), hit = t0 != null && busy.filter(([s0, e0]) => t0 < e0 && s0 < t0 + dur);
+    box.innerHTML = `<label>Giờ trống của ${esc(staffName(sid))} cho lịch ${dur}' <span class="muted small">(bấm để chọn)</span></label>
+      ${hit && hit.length ? `<div class="small" style="color:var(--bad);margin-bottom:4px">⚠ ${esc(fTime.value)}–${fromMin(t0 + dur)} chồng với ${hit.map(([s0, e0, x]) => x ? `${fromMin(s0)}–${fromMin(e0)} ${esc(x.name || 'khách')}` : 'giờ nghỉ').join(', ')}</div>` : t0 != null ? `<div class="small" style="color:var(--ok);margin-bottom:4px">✓ ${esc(fTime.value)}–${fromMin(t0 + dur)} còn trống</div>` : ''}
+      <div class="free-t">${out.length ? out.map((t) => `<button type="button" class="chip${t === t0 ? ' on' : ''}" data-ft="${fromMin(t)}">${fromMin(t)}</button>`).join('') : '<span class="small muted">Hết giờ trống trong ngày</span>'}</div>`;
+    $$('[data-ft]', box).forEach((b) => (b.onclick = () => { fTime.value = b.dataset.ft; drawFree(); }));
+  }
+  [fDur, fTime, fDate, fStaff].forEach((el) => el.addEventListener('change', drawFree));
+  fDur.addEventListener('input', drawFree);
   const ass = svcSearch('aSvcQ', (sv) => { if (!chosen.includes(sv.name)) chosen.push(sv.name); drawChips(); });
   $('#aSvcS').innerHTML = ass.html; ass.bind();
   $('#svcAdd').onchange = (e) => { if (e.target.value && !chosen.includes(e.target.value)) chosen.push(e.target.value); e.target.value = ''; drawChips(); };
-  drawChips();
+  drawChips(); drawFree();
   $('#af').onsubmit = (e) => {
     e.preventDefault();
     const btn = $('#af button.primary');
