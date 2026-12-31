@@ -1205,7 +1205,7 @@ function visitChipLine(v) {
     <div class="small muted">${esc(v.services || '')} · ${esc(staffName(v.main_staff_id))}${v.assistant_id ? ' + ' + esc(staffName(v.assistant_id)) : ''}</div></div>
     <div style="text-align:right">${v.total != null ? `<b>${money(v.total)}</b><br>` : ''}<span class="badge ok">Đã làm</span></div></div>`;
 }
-const evMoney = (a) => a.visit_id && a.v_live ? `<div class="small"><a href="#" data-rcv="${a.visit_id}" title="Xem hóa đơn">✓ ${esc(a.visit_code || 'đã thanh toán')}</a></div>` : '';
+const evMoney = (a) => a.visit_id && a.v_live ? `<div class="small hide-m"><a href="#" data-rcv="${a.visit_id}" title="Xem hóa đơn">✓ ${esc(a.visit_code || 'đã thanh toán')}</a></div>` : '';
 // Tổng tiền trong ngày: đã thu (lượt đã lưu) + còn dự kiến (lịch chưa thu)
 function daySum(appts, visits, M) {
   return ''; // Vinh 03/12: Lịch hẹn chỉ là lịch, KHÔNG hiện tiền – tổng tiền xem ở 🧾 Thu ngân
@@ -1248,11 +1248,17 @@ function sheetShell() {
     <thead><tr><th class="tcol">Giờ</th>${cols.map((c) => `<th class="${c.id === S.me.id ? 'me' : ''}" data-hc="${c.id}">${esc(c.name)}</th>`).join('')}</tr></thead></table>
     <div class="sheet-more small muted" id="sheetMore">Đang tải thêm ngày…</div></div>`;
 }
+// Màu ô như sổ (Vinh 31/12): chuyển khoản vàng, nợ/chưa trả tím hồng, tiền mặt không màu
+const payCls = (tag, note) => tag === 'debt' || (!tag && note === 'Chưa thanh toán') ? ' pay-debt' : tag === 'ck' || (!tag && /khoản/i.test(note || '')) ? ' pay-ck' : tag === 'cash' ? ' pay-cash' : '';
+// Dòng tiền trên ô: "685k +tip 50k", nợ thì ghi "nợ 200k"
+const evMny = (total, tip, debt) => total == null ? '' : `<div class="small mny"><b>${kMoney(total)}</b>${tip ? ` <span class="tip">+tip ${kMoney(tip)}</span>` : ''}${debt > 0 ? ` <span class="debt">nợ ${kMoney(debt)}</span>` : ''}</div>`;
 const evAppt = (a) => {
   const dead = ['cancelled', 'noshow'].includes(a.status);
-  return `<div class="ev ${a.status}${a.overlap ? ' clash' : ''}" data-ap="${a.id}" title="${dead ? 'Lịch đã hủy – bấm để đặt khách khác vào giờ này' : a.overlap ? 'Trùng giờ với: ' + esc(a.overlap.join(', ')) : ''}">${a.overlap ? '<span class="clash-i">⚠<span class="hide-m"> trùng giờ</span></span> ' : ''}<b>${esc(a.time)}</b>${!dead ? `<span class="hide-m small">–${fromMin(toMin(a.time) + Math.max(15, Number(a.duration) || 60))}</span>` : ''} ${esc(a.name)}${a.grp ? ' <span title="Đi cùng người nhà">👨‍👩‍👧</span>' : ''}${!dead && (a.visit_services || a.service) ? `<div class="small svc">${esc(a.visit_services || a.service)}</div>` : ''}${evMoney(a)}</div>`;
+  const paid = a.visit_id && a.v_live;
+  const svc = paid ? a.visit_services_staff || a.visit_services : a.service;
+  return `<div class="ev ${a.status}${a.overlap ? ' clash' : ''}${dead ? '' : payCls(paid ? a.pay_tag : null, a.pay_note)}" data-ap="${a.id}" title="${dead ? 'Lịch đã hủy – bấm để đặt khách khác vào giờ này' : a.overlap ? 'Trùng giờ với: ' + esc(a.overlap.join(', ')) : ''}"><div class="l1">${a.overlap ? '<span class="clash-i">⚠<span class="hide-m"> trùng giờ</span></span> ' : ''}<b>${esc(a.time)}</b>${!dead ? `<span class="hide-m small">–${fromMin(toMin(a.time) + Math.max(15, Number(a.duration) || 60))}</span>` : ''} ${esc(a.name)}${a.grp ? ' <span title="Đi cùng người nhà">👨‍👩‍👧</span>' : ''}</div>${!dead && svc ? `<div class="small svc">${esc(svc)}</div>` : ''}${!dead && paid ? evMny(a.visit_total, a.visit_tip, a.visit_debt) : ''}${evMoney(a)}</div>`;
 };
-const evVisit = (v, t) => `<div class="ev done" data-vv="${v.customer_id}"><b>✓${t ? ' ' + esc(v.time || '') : ''}</b> ${esc(v.customer_name)}<div class="small svc">${esc(v.services || '')}</div>${v.total != null ? `<div class="small svc"><b>${money(v.total)}</b></div>` : ''}</div>`;
+const evVisit = (v, t) => `<div class="ev done${payCls(v.pay_tag)}" data-vv="${v.customer_id}"><div class="l1"><b>✓${t ? ' ' + esc(v.time || '') : ''}</b> ${esc(v.customer_name)}</div><div class="small svc">${esc(v.services_staff || v.services || '')}</div>${evMny(v.total, v.tip_all, v.debt)}</div>`;
 const evHelp = (h) => `<div class="ev help" data-vv="${h.customer_id}" title="Dòng dịch vụ trong phiếu của ${esc(staffName(h.main_staff_id))} – tiền tính ở phiếu đó"><b>↪ ${esc(h.time || '')}</b> ${esc(h.customer_name)}<div class="small svc">${esc(h.lines.join(' + '))} · phiếu ${esc(staffName(h.main_staff_id))}</div></div>`;
 // 1 ngày = 1 <tbody>: dòng tiêu đề ngày (dính trên khi kéo) + mỗi 30 phút 1 dòng
 function sheetDay(sc, cols) {

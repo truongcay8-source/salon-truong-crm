@@ -451,14 +451,34 @@ function mount(app, { MGR, OWNER }) {
       FROM appointments a LEFT JOIN customers c ON c.id=a.customer_id LEFT JOIN users u ON u.id=a.staff_id WHERE a.date=? ORDER BY a.time`).all(date);
     const linked = new Set(appts.map((a) => a.visit_id).filter(Boolean));
     const u = req.user;
-    const canMoney = (v) => u.role !== 'staff' || v.main_staff_id === u.id || v.assistant_id === u.id;
-    const visits = db.prepare(`SELECT v.id, v.code, v.time, v.main_staff_id, v.assistant_id, v.customer_id, v.total, c.name customer_name,
-        (SELECT GROUP_CONCAT(name, ' + ') FROM visit_items WHERE visit_id=v.id) services
+    // Tiền trên lịch (Vinh 31/12, như sổ): chủ xem mọi ngày; nhân viên/quản lý xem cả tiệm HÔM NAY (chốt ca), ngày khác chỉ lượt của mình
+    const canMoney = (v) => u.role === 'owner' || date === today() || v.main_staff_id === u.id || v.assistant_id === u.id;
+    const sName = new Map(db.prepare('SELECT id, full_name FROM users').all().map((x) => [x.id, x.full_name]));
+    const itemsOf = db.prepare('SELECT name, staff_id, assistant_id FROM visit_items WHERE visit_id=? ORDER BY id');
+    const visits = db.prepare(`SELECT v.id, v.code, v.time, v.main_staff_id, v.assistant_id, v.customer_id, v.total, v.tip, v.tip_private, v.payment_method, v.pay2_method, v.pay2_amount,
+        v.debt, v.debt_paid_at, v.card_paid, c.name customer_name
       FROM visits v JOIN customers c ON c.id=v.customer_id WHERE v.date=? AND v.status='done' ORDER BY v.time`).all(date)
-      .map((v) => (canMoney(v) ? v : { ...v, total: null }));
-    // Lịch đã thu tiền: gắn tổng tiền lượt làm để hiện trên lịch
+      .map((v) => {
+        const items = itemsOf.all(v.id);
+        v.services = items.map((i) => i.name).join(' + ');
+        // "Uốn (Thu)": người phụ trong ngoặc; dòng do thợ khác làm chính ghi "(Thu làm)"
+        v.services_staff = items.map((i) => {
+          const tag = [i.staff_id && i.staff_id !== v.main_staff_id ? (sName.get(i.staff_id) || '') + ' làm' : '', i.assistant_id > 0 && i.assistant_id !== (i.staff_id || v.main_staff_id) ? sName.get(i.assistant_id) || '' : ''].filter(Boolean).join(', ');
+          return i.name + (tag ? ` (${tag})` : '');
+        }).join(' + ');
+        // Màu như sổ: còn nợ → tím hồng; có phần chuyển khoản → vàng; tiền mặt → không màu
+        const ck = (m) => /khoản|ck|qr|bank/i.test(m || '');
+        v.pay_tag = v.debt > 0 && !v.debt_paid_at ? 'debt' : ck(v.payment_method) || (v.pay2_amount > 0 && ck(v.pay2_method)) ? 'ck' : 'cash';
+        const tipAll = (v.tip || 0) + (v.tip_private || 0);
+        const { tip, tip_private, pay2_amount, debt_paid_at, card_paid, ...o } = v; void tip; void tip_private; void pay2_amount; void debt_paid_at; void card_paid;
+        return canMoney(v) ? { ...o, tip_all: tipAll } : { ...o, total: null, debt: null, tip_all: null };
+      });
+    // Lịch đã thu tiền: gắn tiền, tip, dịch vụ (người phụ), màu thanh toán để hiện trên lịch
     const byId = new Map(visits.map((v) => [v.id, v]));
-    for (const a of appts) if (a.visit_id && byId.has(a.visit_id)) { a.visit_total = byId.get(a.visit_id).total; a.visit_services = byId.get(a.visit_id).services; }
+    for (const a of appts) if (a.visit_id && byId.has(a.visit_id)) {
+      const v = byId.get(a.visit_id);
+      Object.assign(a, { v_live: v.id, visit_code: v.code, visit_total: v.total, visit_services: v.services, visit_services_staff: v.services_staff, visit_tip: v.tip_all, visit_debt: v.debt, pay_tag: v.pay_tag });
+    }
     const free = visits.filter((v) => !linked.has(v.id));
     require('./famgroup').tag(appts);
     require('./apptclash').tag(appts);
