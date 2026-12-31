@@ -208,4 +208,4 @@ function deletePayment(id, user) {
   })();
 }
 
-module.exports = { payForHints, editPayment, deletePayment, settle, settleCustomer, openDebts, left, paid, history, isPink, LEFT_SQL, HttpError };
+module.exports = { recalcVisit, payForHints, editPayment, deletePayment, settle, settleCustomer, openDebts, left, paid, history, isPink, LEFT_SQL, HttpError };

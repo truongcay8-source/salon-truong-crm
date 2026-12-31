@@ -576,3 +576,7 @@ table.iss td{vertical-align:top}
 .dur-chips .chip, .free-t .chip { cursor: pointer; min-height: 32px; padding: 4px 10px; font-size: 13px; border: 1px solid var(--line); background: var(--surface); }
 .dur-chips .chip.on, .free-t .chip.on { background: var(--brand); color: #fff; border-color: var(--brand); }
 .free-t { display: flex; flex-wrap: wrap; gap: 4px; max-height: 132px; overflow-y: auto; }
+/* Dò dịch vụ chưa có hoa hồng – dùng biến màu nên tự có bản tối */
+.hh-miss { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; margin-bottom: 12px; border-radius: 10px; background: var(--warn-soft); border: 1px solid var(--warn); }
+.hh-tbl input[type=number] { width: 70px; }
+.hh-tbl select { max-width: 200px; }

@@ -4322,6 +4322,48 @@ VIEWS.excel = async (main) => {
 };
 
 // ---------- Cài đặt ----------
+// Dò dịch vụ chưa có hoa hồng (Vinh 31/12/2026): đặt % → áp cho hóa đơn các tháng chưa chốt lương
+function hhCheckModal(hc, done) {
+  const lk = hc.locked.length ? `Tháng đã chốt lương (${hc.locked.map((m) => 'T' + Number(m.slice(5)) + '/' + m.slice(0, 4)).join(', ')}) giữ nguyên.` : '';
+  const used = (x) => x.n ? `${x.n} lượt · ${money(x.sales)}` : '<span class="muted">chưa làm</span>';
+  const grps = S.groups.filter((g) => g !== 'Bán sản phẩm');
+  const grpSel = (g) => `<select data-k="grp">${grps.map((x) => `<option ${x === g ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>`;
+  const svcSel = `<select data-k="target"><option value="">+ Tạo dịch vụ mới tên này</option>${grps.map((g) => `<optgroup label="${esc(g)}">${S.services.filter((x) => x.active && x.grp === g).map((x) => `<option value="${x.id}">${esc(x.name)} (${pct(x.commission_rate)})</option>`).join('')}</optgroup>`).join('')}</select>`;
+  const html = `<div class="small muted" style="margin-bottom:8px">Dò hóa đơn từ <b>${dmy(hc.from)}</b>. Đặt % rồi bấm Lưu: hóa đơn đã thu các tháng chưa chốt lương tự tính lại hoa hồng (người phụ vẫn trích từ HH dòng như cũ). ${lk}</div>
+    ${hc.zero.length ? `<h3 style="margin:10px 0 6px">Dịch vụ đang 0% hoa hồng</h3><div class="table-wrap"><table class="hh-tbl"><thead><tr><th>Dịch vụ</th><th>Đã làm</th><th class="num">% HH</th><th></th></tr></thead><tbody>
+      ${hc.zero.map((x) => `<tr><td>${esc(x.name)}<div class="small muted">${esc(x.grp)} · ${money(x.price)}${x.active ? '' : ' · ngừng dùng'}</div></td><td class="small">${used(x)}</td><td class="num"><input type="number" min="0" max="100" step="0.5" placeholder="%"></td><td><button class="btn sm primary" data-zs="${x.id}">Lưu</button></td></tr>`).join('')}</tbody></table></div>` : ''}
+    ${hc.loose.length ? `<h3 style="margin:14px 0 6px">Dòng ghi tay chưa gắn dịch vụ (luôn 0%)</h3><div class="table-wrap"><table class="hh-tbl"><thead><tr><th>Tên trên hóa đơn</th><th>Đã làm</th><th>Gắn vào</th><th class="num">% HH</th><th></th></tr></thead><tbody>
+      ${hc.loose.map((x, i) => `<tr data-l="${i}"><td>${esc(x.name)}</td><td class="small">${used(x)}</td><td>${svcSel}<div data-new style="margin-top:4px">${grpSel(x.grp)}</div></td><td class="num"><input type="number" min="0" max="100" step="0.5" placeholder="%"></td><td><button class="btn sm primary" data-ls="${i}">Lưu</button></td></tr>`).join('')}</tbody></table></div>` : ''}
+    ${hc.stale.length ? `<h3 style="margin:14px 0 6px">Đã đổi % nhưng hóa đơn cũ còn % cũ</h3><div class="table-wrap"><table class="hh-tbl"><thead><tr><th>Dịch vụ</th><th>Hóa đơn đang</th><th class="num">% hiện tại</th><th></th></tr></thead><tbody>
+      ${hc.stale.map((x) => `<tr><td>${esc(x.name)}</td><td class="small">${x.n} dòng · ${x.old.map((o) => o + '%').join(', ')}</td><td class="num">${pct(x.rate)}</td><td><button class="btn sm primary" data-ss="${x.service_id}">Áp % hiện tại</button></td></tr>`).join('')}</tbody></table></div>` : ''}
+    ${!hc.zero.length && !hc.loose.length && !hc.stale.length ? '<div class="muted">Không còn dịch vụ nào thiếu hoa hồng.</div>' : ''}
+    <div class="modal-foot"><button class="btn" id="hhDone">Xong</button></div>`;
+  openModal('Dịch vụ chưa có hoa hồng', html, true);
+  const body = $('#modalBody');
+  const refresh = async (m) => { if (m) toast(m); S.services = await api('/services'); hhCheckModal(await api('/commission-check?from=' + hc.from), done); };
+  const rateOf = (tr) => { const v = $('input[type=number]', tr).value; if (v === '') throw new Error('Nhập % hoa hồng'); return Number(v) / 100; };
+  const msg = (r) => r.visits ? `Đã tính lại hoa hồng ${r.visits} hóa đơn` : 'Đã lưu % (chưa có hóa đơn tháng chưa chốt)';
+  $$('[data-zs]', body).forEach((b) => (b.onclick = () => guard(b, async () => {
+    const r = await api('/commission-check/apply', { method: 'POST', body: { service_id: Number(b.dataset.zs), commission_rate: rateOf(b.closest('tr')), from: hc.from } });
+    await refresh(msg(r));
+  })));
+  $$('[data-l]', body).forEach((tr) => {
+    const sel = $('[data-k=target]', tr), nw = $('[data-new]', tr);
+    sel.onchange = () => { nw.style.display = sel.value ? 'none' : ''; const sv = S.services.find((x) => x.id === Number(sel.value)); $('input[type=number]', tr).placeholder = sv ? String(Math.round((sv.commission_rate || 0) * 1000) / 10) : '%'; };
+  });
+  $$('[data-ls]', body).forEach((b) => (b.onclick = () => guard(b, async () => {
+    const tr = b.closest('tr'), x = hc.loose[Number(b.dataset.ls)], target = Number($('[data-k=target]', tr).value) || null;
+    const inp = $('input[type=number]', tr).value;
+    if (target && inp !== '') await api('/commission-check/apply', { method: 'POST', body: { service_id: target, commission_rate: Number(inp) / 100, from: hc.from } });
+    const r = await api('/commission-check/link', { method: 'POST', body: target ? { name: x.name, service_id: target, from: hc.from } : { name: x.name, grp: $('[data-k=grp]', tr).value, commission_rate: rateOf(tr), from: hc.from } });
+    await refresh(msg(r));
+  })));
+  $$('[data-ss]', body).forEach((b) => (b.onclick = () => guard(b, async () => {
+    const r = await api('/commission-check/apply', { method: 'POST', body: { service_id: Number(b.dataset.ss), from: hc.from } });
+    await refresh(msg(r));
+  })));
+  $('#hhDone').onclick = () => { closeModal(); done(); };
+}
 VIEWS.settings = async (main) => {
   const tabs = [['me', 'Tài khoản của tôi', true], ['services', 'Dịch vụ & giá', isMgr()], ['cardtypes', 'Gói thẻ', isMgr()], ['users', 'Nhân viên & mật khẩu', isOwner()],
     ['params', 'Tham số', isOwner()], ['audit', 'Lịch sử chỉnh sửa', isOwner()], ['backup', 'Sao lưu', isOwner()]].filter((t) => t[2]);
@@ -4337,19 +4379,29 @@ VIEWS.settings = async (main) => {
   }
   if (tab === 'services') {
     S.services = await api('/services');
-    sb.innerHTML = `<div class="row" style="margin-bottom:10px"><span class="small muted">% hoa hồng = phần thợ chính được hưởng trên doanh số dịch vụ. Mặc định lấy từ file Excel — chốt lại cho đúng chính sách.</span><span class="spacer"></span><button class="btn primary sm" id="ns">+ Dịch vụ</button></div>
+    const hc = isOwner() ? await api('/commission-check').catch(() => null) : null;
+    const nMiss = hc ? hc.zero.length + hc.loose.length + hc.stale.length : 0;
+    const zeroCell = (s) => s.grp !== 'Bán sản phẩm' && !(s.commission_rate > 0) ? '<span class="badge warn" title="Chưa có hoa hồng">0% · chưa có</span>' : pct(s.commission_rate);
+    sb.innerHTML = `${hc && nMiss ? `<div class="hh-miss" id="hhMiss"><b>${hc.zero.length ? hc.zero.length + ' dịch vụ đang 0% hoa hồng' : ''}${hc.zero.length && hc.loose.length ? ' · ' : ''}${hc.loose.length ? hc.loose.length + ' dòng ghi tay chưa gắn dịch vụ' : ''}${(hc.zero.length || hc.loose.length) && hc.stale.length ? ' · ' : ''}${hc.stale.length ? hc.stale.length + ' dịch vụ đổi % chưa áp cho hóa đơn cũ' : ''}</b>
+        <span class="small muted">Dò từ ${dmy(hc.from)}</span><span class="spacer"></span><button class="btn primary sm" id="hhOpen">Xem & đặt % hoa hồng</button></div>` : ''}
+      <div class="row" style="margin-bottom:10px"><span class="small muted">% hoa hồng = phần thợ chính được hưởng trên doanh số dịch vụ. Mặc định lấy từ file Excel — chốt lại cho đúng chính sách.</span><span class="spacer"></span><button class="btn primary sm" id="ns">+ Dịch vụ</button></div>
       <div class="table-wrap"><table><thead><tr><th>Dịch vụ</th><th>Nhóm</th><th class="num">Giá niêm yết</th><th class="num">% HH</th><th></th></tr></thead><tbody>
-      ${S.services.map((s) => `<tr style="${s.active ? '' : 'opacity:.5'}"><td>${esc(s.name)}</td><td>${esc(s.grp)}</td><td class="num">${money(s.price)}</td><td class="num">${pct(s.commission_rate)}</td><td><button class="btn sm" data-es="${s.id}">Sửa</button></td></tr>`).join('')}</tbody></table></div>`;
+      ${S.services.map((s) => `<tr style="${s.active ? '' : 'opacity:.5'}"><td>${esc(s.name)}</td><td>${esc(s.grp)}</td><td class="num">${money(s.price)}</td><td class="num">${zeroCell(s)}</td><td><button class="btn sm" data-es="${s.id}">Sửa</button></td></tr>`).join('')}</tbody></table></div>`;
+    if (hc && nMiss) $('#hhOpen').onclick = () => hhCheckModal(hc, reload);
     const form = (s = {}) => {
       openModal(s.id ? 'Sửa dịch vụ' : 'Dịch vụ mới', `<form id="sv"><label>Tên</label><input name="name" value="${esc(s.name || '')}" required>
         <label>Nhóm doanh số</label><select name="grp">${S.groups.map((g) => `<option ${s.grp === g ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select>
         <label>Giá niêm yết</label><input type="number" name="price" min="0" step="1000" value="${s.price ?? ''}">
         <label>% hoa hồng thợ chính</label><input type="number" name="rate" min="0" max="100" step="0.5" value="${s.commission_rate != null ? Math.round(s.commission_rate * 1000) / 10 : ''}">
+        ${s.id && isOwner() ? `<label style="display:flex;gap:8px;color:var(--text)"><input type="checkbox" name="apply_past" checked> Áp % này cho hóa đơn đã thu các tháng chưa chốt lương</label>` : ''}
         <label style="display:flex;gap:8px;color:var(--text)"><input type="checkbox" name="active" ${s.active !== 0 ? 'checked' : ''}> Đang dùng</label>
         <div class="err"></div><div class="modal-foot"><button class="btn primary">Lưu</button></div></form>`);
       $('#sv').onsubmit = (e) => { e.preventDefault(); guard($('#sv button'), async () => {
         const d = formData($('#sv')); d.commission_rate = Number(d.rate || 0) / 100;
-        await api(s.id ? '/services/' + s.id : '/services', { method: s.id ? 'PUT' : 'POST', body: d }); closeModal(); reload();
+        d.apply_past = !!($('#sv [name=apply_past]') && $('#sv [name=apply_past]').checked && Math.abs(d.commission_rate - (s.commission_rate || 0)) > 1e-9);
+        const r = await api(s.id ? '/services/' + s.id : '/services', { method: s.id ? 'PUT' : 'POST', body: d }); closeModal();
+        if (r && r.applied && r.applied.visits) toast(`Đã tính lại hoa hồng ${r.applied.visits} hóa đơn`);
+        reload();
       }); };
     };
     $('#ns').onclick = () => form();

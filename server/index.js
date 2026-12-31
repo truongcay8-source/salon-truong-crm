@@ -263,7 +263,10 @@ app.put('/api/services/:id', MGR, (req, res) => {
   const v = serviceInput(req.body);
   db.prepare('UPDATE services SET name=?,price=?,grp=?,commission_rate=?,active=? WHERE id=?').run(...v, int(req.params.id));
   audit(req.user.id, 'update_service', 'service', int(req.params.id), req.body);
-  res.json({ ok: true });
+  // Lãnh đạo tick "áp cho hóa đơn tháng chưa chốt" → các dòng đã thu lấy % mới, tính lại HH
+  let applied = null;
+  if (req.body.apply_past && req.user.role === 'owner') applied = require('./hhcheck').applyRate(int(req.params.id));
+  res.json({ ok: true, applied });
 });
 app.get('/api/card-types', (req, res) => res.json(db.prepare('SELECT * FROM card_types ORDER BY price').all()));
 function cardTypeInput(b) {
@@ -1126,6 +1129,7 @@ app.get('/api/dashboard', (req, res) => {
 staffMod.mount(app, { MGR, OWNER });
 require('./tips').mount(app, { MGR, OWNER });
 require('./payroll').mount(app, { OWNER }); // Bảng lương: chỉ Lãnh đạo
+require('./hhcheck').mount(app, { OWNER }); // Dò dịch vụ chưa có hoa hồng: chỉ Lãnh đạo
 require('./advances').mount(app, { OWNER }); // Sổ ứng lương trong tháng: chỉ Lãnh đạo
 require('./finance').mount(app, { OWNER });
 require('./pos').mount(app, { OWNER, MGR }); // Thu ngân + kết ca: ai cũng dùng được, chỉ Lãnh đạo xem tiền lệch // Báo cáo tài chính (lãi/lỗ): chỉ Lãnh đạo
@@ -1277,6 +1281,8 @@ if (require.main === module) {
       console.log(`Đã tính lại hoa hồng ${n} hóa đơn theo cách chia người phụ mới`);
     }
   } catch (e) { console.error('Tính lại hoa hồng lỗi:', e.message); }
+  // 31/12/2026 Vinh: dịch vụ chăm sóc đang 0% → 30% như Gội, tính lại HH tháng chưa chốt (1 lần)
+  try { const r = require('./hhcheck').careTo30(); if (r) console.log(`Đã đặt 30% HH cho ${r.services.length} dịch vụ chăm sóc + ${r.loose_set.length} dòng ghi tay, tính lại ${r.visits} hóa đơn từ ${r.from}, HH tăng ${r.total_added}đ`); } catch (e) { console.error('Đặt HH chăm sóc 30% lỗi:', e.message); }
   try { const n = require('./importer').dedupeSameDayChem(); if (n) console.log(`Đã xóa ${n} hóa đơn sổ ghi trùng dịch vụ hóa chất`); } catch (e) { console.error('Dọn trùng hóa chất lỗi:', e.message); }
   try { const n = require('./importer').dedupeVisits(); if (n) console.log(`Đã dọn ${n} lượt làm trùng do sổ sửa chữ`); } catch (e) { console.error('Dọn lượt trùng lỗi:', e.message); }
   try { const n = require('./importer').dedupeAppointments(); if (n) console.log(`Đã dọn ${n} lịch hẹn trùng`); } catch (e) { console.error('Dọn lịch trùng lỗi:', e.message); }
