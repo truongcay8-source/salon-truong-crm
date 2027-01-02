@@ -210,7 +210,21 @@ function saveVisit(input, user, existing, opts = {}) {
   });
   const lineDiscTotal = cleanItems.reduce((s, i) => s + i.disc, 0);
   const subtotal = cleanItems.reduce((s, i) => s + i.price, 0);
-  const surcharge = Math.max(0, int(input.surcharge));
+  // Phụ thu có hạng mục: [{cat, amount}] → tổng = phụ thu. Không gửi hạng mục (sổ, bản cũ) → giữ số tổng, sửa không đổi số thì giữ hạng mục cũ
+  let surchargeItems = null;
+  let surcharge = Math.max(0, int(input.surcharge));
+  if (Array.isArray(input.surcharge_items)) {
+    const its = input.surcharge_items.map((x) => ({ cat: str(x && x.cat) || 'Khác', amount: Math.max(0, int(x && x.amount) || 0), note: str(x && x.note) || undefined })).filter((x) => x.amount > 0);
+    surcharge = its.reduce((a, x) => a + x.amount, 0);
+    surchargeItems = its.length ? JSON.stringify(its) : null;
+  } else if (!isNew && existing.surcharge_items && (existing.surcharge || 0) === surcharge) surchargeItems = existing.surcharge_items;
+  // Tiền ship / gửi hàng hộ khách: khách trả thêm (như tip), tiệm ứng trả ship → tự ghi phiếu chi; KHÔNG tính doanh số, hoa hồng
+  const shipGiven = input.ship_fee !== undefined;
+  const shipFee = shipGiven ? Math.max(0, int(input.ship_fee) || 0) : (!isNew ? existing.ship_fee || 0 : 0);
+  const shipNote = shipFee ? (shipGiven ? str(input.ship_note) : existing.ship_note) : null;
+  const SHIP_SRC = ['fund', 'owner', 'staff'];
+  let shipSource = shipFee ? (SHIP_SRC.includes(input.ship_source) ? input.ship_source : (!isNew && existing.ship_source) || 'fund') : null;
+  if (shipSource === 'owner' && !['owner', 'manager'].includes(user.role) && !(!isNew && existing.ship_source === 'owner')) shipSource = 'fund';
   let discount = Math.max(0, int(input.discount));
   // Người nhà chủ: tự giảm 50% khi ghi lượt mới chưa nhập giảm giá (lượt nhập từ sổ chỉ khi sổ không ghi tiền, giá theo bảng giá)
   const fam = db.prepare('SELECT owner_family FROM customers WHERE id=?').get(customerId);
@@ -250,6 +264,8 @@ function saveVisit(input, user, existing, opts = {}) {
   const cashPaid = total - cardPaid - debt;
   const methods = getSettings().payment_methods.split(',').map((s) => s.trim());
   const pm = str(input.payment_method);
+  const shipMethod = shipFee ? (pm || str(input.ship_method) || (!isNew && existing.ship_method) || methods.find((m) => /mặt/i.test(m)) || 'Tiền mặt') : null;
+  if (shipFee && !opts.imported && !pm && cashPaid <= 0 && !str(input.ship_method)) throw bad('Chọn hình thức khách trả tiền ship');
   if (!opts.imported) {
     // Lượt nhập từ Excel cũ không ghi hình thức TT → cho sửa (tip, giá…) mà không bắt chọn lại
     if (cashPaid > 0 && !pm && (isNew || existing.payment_method || !existing.import_ref)) throw bad('Chọn hình thức thanh toán');
@@ -298,6 +314,7 @@ function saveVisit(input, user, existing, opts = {}) {
     tip: Math.max(0, int(input.tip)), tip_private: Math.max(0, int(input.tip_private)),
     tip_private_to: int(input.tip_private) > 0 ? int(input.tip_private_to) || mainStaff : null, main_commission: mainCommission, assistant_commission: assistantCommission,
     surcharge_main: sc.main, surcharge_assist: sc.assist,
+    surcharge_items: surchargeItems, ship_fee: shipFee, ship_note: shipNote, ship_source: shipSource, ship_method: shipMethod,
     hair_before: str(input.hair_before), wish: str(input.wish), formula: str(input.formula), result: str(input.result),
     note: str(input.note), next_visit_date: isDate(input.next_visit_date) ? input.next_visit_date : null,
   };
@@ -336,6 +353,7 @@ function saveVisit(input, user, existing, opts = {}) {
         WHERE a.customer_id=? AND a.date=? AND a.status IN ('booked','arrived','done') AND v.id IS NULL ORDER BY a.time, a.id LIMIT 1`).get(customerId, date);
       if (ap) input.appointment_id = ap.id;
     }
+    require('./ship').syncExpense(id, user);
     if (input.appointment_id) {
       db.prepare("UPDATE appointments SET status='done', visit_id=?, customer_id=?, guest_name=NULL, guest_phone=NULL WHERE id=?").run(id, customerId, int(input.appointment_id));
     }
@@ -345,7 +363,7 @@ function saveVisit(input, user, existing, opts = {}) {
       .run(row.formula, date, mainStaff, customerId, date);
     audit(user.id, isNew ? 'create_visit' : 'update_visit', 'visit', id,
       isNew ? { total, cash_paid: cashPaid, card_paid: cardPaid } : { code: existing.code, changes: {
-        ...diffObj(existing, row, ['date', 'time', 'customer_id', 'main_staff_id', 'assistant_id', 'surcharge', 'discount', 'discount_reason', 'total', 'card_paid', 'cash_paid', 'payment_method', 'tip', 'tip_private', 'tip_private_to', 'formula', 'result', 'note']),
+        ...diffObj(existing, row, ['date', 'time', 'customer_id', 'main_staff_id', 'assistant_id', 'surcharge', 'discount', 'discount_reason', 'total', 'card_paid', 'cash_paid', 'payment_method', 'tip', 'tip_private', 'tip_private_to', 'ship_fee', 'ship_note', 'formula', 'result', 'note']),
         ...diffObj({ services: oldServices }, { services: cleanItems.map((i) => i.name + (i.staff_id ? ' (' + i.staff_id + ')' : '')).join(' + ') }) } });
     return id;
   });
@@ -375,6 +393,11 @@ function lineSurcharge(v, items) {
   });
   return out;
 }
+// Vinh 02/01/2027: từ tháng surcharge_tip_from, phần phụ thu của nhân viên trả MÙNG 5 cùng tip (trang Chia tip), không cộng vào hoa hồng / Bảng lương
+function surchargeWithTip(from) {
+  const m = String(getSettings().surcharge_tip_from || '').slice(0, 7);
+  return /^\d{4}-\d{2}$/.test(m) && String(from || '').slice(0, 7) >= m;
+}
 // Phụ thu: cửa hàng giữ surcharge_salon_rate (mặc định 33%), phần còn lại cho thợ làm lượt: có người phụ thì chia đôi
 function surchargeSplit(surcharge, hasAssistant) {
   if (!(surcharge > 0)) return { salon: 0, main: 0, assist: 0 };
@@ -394,6 +417,7 @@ function deleteVisit(id, reason, user) {
     db.prepare('DELETE FROM card_txns WHERE visit_id=?').run(id);
     if (v.card_id) reopenGift(v.card_id);
     require('./stock').clearVisit(id);
+    require('./ship').removeExpense(id);
     audit(user.id, 'delete_visit', 'visit', id, { reason, total: v.total, cash_paid: v.cash_paid, date: v.date });
   })();
 }
@@ -568,12 +592,13 @@ function salesReport(from, to, user, tap) {
     const k = c.consultant_id && per.get(c.consultant_id);
     if (k) { if (c.price > 0) k.cards_count++; k.cards_amount += c.price - Math.round((c.price * sh) / 100); k.card_commission += c.consultant_commission; if (T) T('card', c.consultant_id, c.consultant_commission, { c }); }
   }
+  const scTip = surchargeWithTip(from);
   let rows = [...per.values()].map((r) => ({ ...r, sales: Math.round(r.sales), assist_sales: Math.round(r.assist_sales), main_commission: Math.round(r.main_commission), assistant_commission: Math.round(r.assistant_commission),
       surcharge_share: Math.round(r.surcharge_share), product_commission: Math.round(r.product_commission), cut_base: Math.round(r.cut_base), cut_comm: Math.round(r.cut_comm), cut_asst: Math.round(r.cut_asst),
       gift_sales: Math.round(r.gift_sales), family_sales: Math.round(r.family_sales), product_sales: r.prod_net, service_sales: Math.round(r.sales) - r.prod_net,
       // DS tính thưởng (nhân hệ số) = chỉ DS DỊCH VỤ tự làm − thẻ tri ân − người nhà. Không gồm: bán sản phẩm, bán thẻ, DS làm phụ
       bonus_sales: Math.round(r.sales) - r.prod_net - Math.round(r.gift_sales) - Math.round(r.family_sales) + Math.round(r.prod_excl),
-      total_commission: Math.round(r.main_commission) + Math.round(r.assistant_commission) + r.card_commission + Math.round(r.surcharge_share) }))
+      total_commission: Math.round(r.main_commission) + Math.round(r.assistant_commission) + r.card_commission + (scTip ? 0 : Math.round(r.surcharge_share)) }))
     .filter((r) => (r.active && worksIds.has(r.user_id)) || r.main_count || r.assist_count || r.cards_count)
     // Vinh 26/11: Trường (Director) luôn đứng đầu, còn lại ai doanh số cao đứng trước
     .sort((a, b) => (b.level === 'Director') - (a.level === 'Director') || (b.sales + b.assist_sales + b.cards_amount) - (a.sales + a.assist_sales + a.cards_amount) || a.user_id - b.user_id);
@@ -629,8 +654,8 @@ function salesReport(from, to, user, tap) {
   summary.shop_service_sales = summary.service_sales - productTotal;
   const wp = require('./warranty').penalties(from, to);
   rows = rows.map((r) => { const w = wp.get(r.user_id); return w ? { ...r, warranty_penalty: w.amount, warranty_list: w.list } : r; });
-  if (user.role !== 'owner') return { from, to, rows: rows.filter((r) => r.user_id === user.id), summary: null };
-  return { from, to, rows, summary };
+  if (user.role !== 'owner') return { from, to, rows: rows.filter((r) => r.user_id === user.id), summary: null, surcharge_with_tip: scTip };
+  return { from, to, rows, summary, surcharge_with_tip: scTip };
 }
 
 // ---------- Nhắc nhở ----------
@@ -795,6 +820,6 @@ module.exports = { asstShare, ASST_EXTRA_GRPS, heldAmount, lineSurcharge, splitC
   cardCommission, cardSplit,
   staffCustomerReport,
   HttpError, bad, int, str, today, addDays, addMonths, isDate, normPhone, localDate,
-  cardBalance, cardRow, closeGiftAfterUse, GIFT_WRITE_OFF, sellCard, saveVisit, surchargeSplit, updateVisitNotes, deleteVisit, getVisit, maskVisitMoney, canEditVisit,
+  cardBalance, cardRow, closeGiftAfterUse, GIFT_WRITE_OFF, sellCard, saveVisit, surchargeSplit, surchargeWithTip, updateVisitNotes, deleteVisit, getVisit, maskVisitMoney, canEditVisit,
   salesReport, reminders, nextBirthday,
 };

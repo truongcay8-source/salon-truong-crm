@@ -128,7 +128,9 @@ function compute(month) {
     const base = baseStd + overtime;
     const allowance = Math.max(0, p.allowance - (inp.errors || 0) * p.error_penalty);
     const ct = cutTier(p, s);
-    const c = { service: (s.main_commission || 0) + (ct ? ct.adjust : 0), assist: s.assistant_commission || 0, card: s.card_commission || 0, surcharge: s.surcharge_share || 0 };
+    const c = { service: (s.main_commission || 0) + (ct ? ct.adjust : 0), assist: s.assistant_commission || 0, card: s.card_commission || 0, surcharge: sales.surcharge_with_tip ? 0 : s.surcharge_share || 0 };
+    // Từ tháng surcharge_tip_from: phụ thu trả mùng 5 cùng tip (trang Chia tip) – cộng vào thực nhận, trừ khỏi khoản mùng 10
+    const sc5 = sales.surcharge_with_tip ? t.surcharge || 0 : 0;
     const commission = c.service + c.assist + c.card + c.surcharge;
     const tiers = parseTiers(p.bonus_tiers);
     const bonusSales = s.bonus_sales || 0;
@@ -145,10 +147,10 @@ function compute(month) {
     const advManual = inp.advance || 0;
     const plus = inp.plus || 0, minus = inp.minus || 0, advance = advManual + A.total;
     const warranty = s.warranty_penalty || 0; // Vinh 26/11: làm lại bảo hành lỗi kỹ thuật – thợ chịu giá cốt (phương án C)
-    const net = subtotal + topup + tipShared + tipPrivate + plus - minus - advance - warranty;
+    const net = subtotal + topup + tipShared + tipPrivate + sc5 + plus - minus - advance - warranty;
     // Tip trả riêng mùng 5 → khoản mùng 10 = thực nhận − tip. Riêng tháng nhập từ Excel cũ (ứng = tip đã trả) thì tip đã trừ trong ứng rồi.
     const tipInAdvance = /ứng = tip đã trả/.test(inp.note || '');
-    const tip5 = tipInAdvance ? 0 : (t.paid_amount != null ? t.paid_amount : tipShared + tipPrivate);
+    const tip5 = tipInAdvance ? 0 : (t.paid_amount != null ? t.paid_amount : tipShared + tipPrivate + sc5);
     const due10 = net - tip5;
     return {
       user_id: u.id, name: u.full_name, level: u.level || null, has_params: params.has(u.id),
@@ -156,12 +158,12 @@ function compute(month) {
       days, days_auto: daysAuto, half_days: halfDays.get(u.id) || [], short_off_days: shortOff.get(u.id) || [], days_source: inp.days != null ? 'nhập tay' : att.has(u.id) ? 'chấm công' : 'công chuẩn − ngày off', std_days: std, kpi_pct: kpiPct,
       sales: s.sales || 0, bonus_sales: bonusSales, gift_sales: s.gift_sales || 0, family_sales: s.family_sales || 0, by_group: s.by_group || {}, main_count: s.main_count || 0, assist_count: s.assist_count || 0,
       base, base_std: baseStd, extra_days: extraDays, overtime, day_rate: Math.round(dayRate), allowance, commission_detail: c, cut_tier: ct, commission, bonus_pct: bonusPct, bonus, bonus_parts: prog.parts, kpi, subtotal, floor_topup: topup,
-      tip_shared: tipShared, tip_private: tipPrivate, plus, minus, advance, advance_manual: advManual, advance_list: A.rows, advance_logged: A.total, tip5, tip_paid: t.paid_amount != null, due10, warranty, warranty_list: s.warranty_list || [], net,
+      tip_shared: tipShared, tip_private: tipPrivate, surcharge5: sc5, plus, minus, advance, advance_manual: advManual, advance_list: A.rows, advance_logged: A.total, tip5, tip_paid: t.paid_amount != null, due10, warranty, warranty_list: s.warranty_list || [], net,
     };
   });
   const sum = (k) => rows.reduce((a, r) => a + (r[k] || 0), 0);
   return { month, from, to, rows, totals: { base: sum('base'), allowance: sum('allowance'), commission: sum('commission'), bonus: sum('bonus'), kpi: sum('kpi'),
-    floor_topup: sum('floor_topup'), tips: sum('tip_shared') + sum('tip_private'), advance: sum('advance'), net: sum('net'), tip5: sum('tip5'), due10: sum('due10') },
+    floor_topup: sum('floor_topup'), tips: sum('tip_shared') + sum('tip_private'), surcharge5: sum('surcharge5'), advance: sum('advance'), net: sum('net'), tip5: sum('tip5'), due10: sum('due10') },
     service_sales: sales.summary ? sales.summary.service_sales : 0, money_in: sales.summary ? sales.summary.money_in : 0 };
 }
 
@@ -243,7 +245,7 @@ function mount(app, { OWNER }) {
     const ws = wb.addWorksheet('Bảng lương ' + month, { views: [{ state: 'frozen', ySplit: 1, xSplit: 1 }] });
     const cols = [['Nhân viên', 'name', 18], ['Ngày công', 'days', 10], ['Lương cứng', 'base'], ['Phụ cấp', 'allowance'], ['HH dịch vụ', 'c_service'], ['HH phụ', 'c_assist'],
       ['HH bán thẻ', 'c_card'], ['Phụ thu', 'c_surcharge'], ['DS tính thưởng', 'bonus_sales'], ['% thưởng', 'bonus_pct', 9], ['Thưởng DS', 'bonus'], ['Thưởng KPI', 'kpi'],
-      ['Bù sàn', 'floor_topup'], ['Tip chung', 'tip_shared'], ['Tip riêng', 'tip_private'], ['Cộng khác', 'plus'], ['Trừ khác', 'minus'], ['Ứng lương', 'advance'], ['THỰC NHẬN', 'net'], ['Tip trả mùng 5', 'tip5'], ['CÒN TRẢ MÙNG 10', 'due10'], ['Ghi chú', 'note', 30]];
+      ['Bù sàn', 'floor_topup'], ['Tip chung', 'tip_shared'], ['Tip riêng', 'tip_private'], ['Phụ thu (mùng 5)', 'surcharge5'], ['Cộng khác', 'plus'], ['Trừ khác', 'minus'], ['Ứng lương', 'advance'], ['THỰC NHẬN', 'net'], ['Tip trả mùng 5', 'tip5'], ['CÒN TRẢ MÙNG 10', 'due10'], ['Ghi chú', 'note', 30]];
     ws.columns = cols.map(([header, key, width]) => ({ header, key, width: width || 14, style: ['name', 'note', 'days', 'bonus_pct'].includes(key) ? {} : { numFmt: '#,##0' } }));
     ws.getRow(1).font = { bold: true };
     for (const x of r.rows) ws.addRow({ ...x, c_service: x.commission_detail.service, c_assist: x.commission_detail.assist, c_card: x.commission_detail.card, c_surcharge: x.commission_detail.surcharge,

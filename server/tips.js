@@ -82,17 +82,60 @@ function tipReport(month) {
   const privBy = new Map(priv.map((p) => [p.uid, p]));
   const privList = db.prepare(`SELECT v.id, v.code, v.date, v.tip_private amount, v.tip_private_to user_id, c.name customer_name FROM visits v LEFT JOIN customers c ON c.id=v.customer_id
     WHERE v.status='done' AND v.tip_private>0 AND v.date BETWEEN ? AND ? ORDER BY v.date, v.id`).all(from, to);
+  // Vinh 02/01/2027: phụ thu khi làm việc → phần nhân viên trả mùng 5 cùng tip (từ tháng surcharge_tip_from)
+  const SC = surchargeReport(month);
+  for (const p of SC.shares) if (!per.has(p.user_id)) per.set(p.user_id, { user_id: p.user_id, name: p.name, exact: 0, days_shared: 0, days_off: 0, outside: true });
+  const scBy = new Map(SC.shares.map((p) => [p.user_id, p.amount]));
   const paid = new Map(db.prepare(`SELECT p.*, u.full_name paid_by_name FROM tip_paid p LEFT JOIN users u ON u.id=p.paid_by WHERE month=?`).all(month).map((p) => [p.user_id, p]));
   const shares = [...per.values()].map((p) => {
     const pd = paid.get(p.user_id);
     const pv = privBy.get(p.user_id);
-    const shared = Math.round(p.exact), own = pv ? pv.amt : 0;
-    return { user_id: p.user_id, name: p.name, shared, private: own, private_count: pv ? pv.n : 0, amount: shared + own, outside: !!p.outside, days_shared: p.days_shared, days_off: p.days_off,
+    const shared = Math.round(p.exact), own = pv ? pv.amt : 0, sc = scBy.get(p.user_id) || 0;
+    return { user_id: p.user_id, name: p.name, shared, private: own, private_count: pv ? pv.n : 0, surcharge: sc, amount: shared + own + sc, outside: !!p.outside, days_shared: p.days_shared, days_off: p.days_off,
       paid_amount: pd ? pd.amount : null, paid_at: pd ? pd.paid_at : null, paid_by_name: pd ? pd.paid_by_name : null };
   });
   const payDay = String(Math.min(28, Math.max(1, Number(getSettings().tip_pay_day || 5)))).padStart(2, '0');
   return { month, from, to, pay_date: `${nextMonth(month)}-${payDay}`, members, days, shares,
+    surcharge: SC,
     total_tip: tipDays.reduce((s, d) => s + d.tip, 0), total_private: privList.reduce((s, x) => s + x.amount, 0), private_list: privList, unallocated, uses_attendance: usesAttendance };
+}
+
+// Phụ thu khi làm việc trong tháng: từng hóa đơn (hạng mục, cửa hàng giữ, mỗi người nhận) – số khớp cách chia ở trang Doanh số
+// (theo từng dòng dịch vụ cho chính/phụ của dòng; bỏ phần khách trả bằng thẻ tri ân; khách nợ thì tính tháng khách trả)
+function surchargeReport(month) {
+  const from = month + '-01', to = monthEnd(month);
+  const on = L.surchargeWithTip(from);
+  const out = { on, from_month: String(getSettings().surcharge_tip_from || '').slice(0, 7) || null, salon_rate: null, shares: [], invoices: [], total: 0, staff_total: 0 };
+  const raw = getSettings().surcharge_salon_rate;
+  out.salon_rate = raw === undefined || raw === '' ? 0.33 : Math.min(1, Math.max(0, Number(raw) || 0));
+  if (!on) return out;
+  const byV = new Map(), byU = new Map();
+  L.salesReport(from, to, { role: 'owner' }, (kind, uid, amt, ctx) => {
+    if (kind !== 'sc' || !uid || !(amt > 0)) return;
+    const v = ctx.v;
+    if (!byV.has(v.id)) byV.set(v.id, { v, people: new Map(), lines: [] });
+    const e = byV.get(v.id);
+    e.people.set(uid, (e.people.get(uid) || 0) + amt);
+    if (ctx.i) e.lines.push({ uid, item: ctx.i.name, amount: amt });
+    byU.set(uid, (byU.get(uid) || 0) + amt);
+  });
+  const names = new Map(db.prepare('SELECT id, full_name FROM users').all().map((u) => [u.id, u.full_name]));
+  const cust = db.prepare('SELECT name FROM customers WHERE id=?');
+  for (const { v, people, lines } of byV.values()) {
+    let cats = [];
+    try { cats = v.surcharge_items ? JSON.parse(v.surcharge_items) : []; } catch { cats = []; }
+    if (!cats.length) cats = [{ cat: 'Phụ thu (chưa ghi hạng mục)', amount: v.surcharge }];
+    const staff = [...people.values()].reduce((a, x) => a + x, 0);
+    out.invoices.push({ id: v.id, code: v.code, date: v.date, time: v.time, customer: (cust.get(v.customer_id) || {}).name || '', surcharge: v.surcharge, cats,
+      staff_part: Math.round(staff), salon_part: v.surcharge - Math.round(staff),
+      people: [...people].map(([uid, a]) => ({ user_id: uid, name: names.get(uid) || '', amount: Math.round(a) })),
+      lines: lines.map((l) => ({ ...l, name: names.get(l.uid) || '', amount: Math.round(l.amount) })) });
+  }
+  out.invoices.sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')));
+  out.shares = [...byU].map(([uid, a]) => ({ user_id: uid, name: names.get(uid) || '', amount: Math.round(a) }));
+  out.total = out.invoices.reduce((a, x) => a + x.surcharge, 0);
+  out.staff_total = out.shares.reduce((a, x) => a + x.amount, 0);
+  return out;
 }
 
 function mount(app, { MGR }) {
@@ -124,4 +167,4 @@ function mount(app, { MGR }) {
   });
 }
 
-module.exports = { mount, tipReport, poolIds };
+module.exports = { mount, tipReport, poolIds, surchargeReport };

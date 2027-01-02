@@ -61,14 +61,16 @@ function expectedCash(date) {
   const spent = spentRows.reduce((s, x) => s + x.amount, 0);
   const reimb = db.prepare("SELECT COALESCE(SUM(amount),0) s FROM expenses WHERE kind='out' AND status='approved' AND reimburse_method='fund' AND reimbursed_at=?").get(date).s;
   const topup = db.prepare("SELECT COALESCE(SUM(amount),0) s FROM expenses WHERE kind='in' AND date=?").get(date).s;
-  const income = visits + tips + cards + debts;
+  // Tiền ship khách trả bằng tiền mặt (phiếu chi ship lấy từ két đã nằm trong "chi TM tại tiệm")
+  const ship = require('./ship').shipIn(date).filter((x) => x.method === cash).reduce((a, x) => a + x.amount, 0);
+  const income = visits + tips + cards + debts + ship;
   const swapRows = db.prepare('SELECT s.id, s.amount, s.method, s.note, u.full_name by_name FROM cash_swaps s LEFT JOIN users u ON u.id=s.created_by WHERE s.date=? ORDER BY s.id').all(date);
   lent += swapRows.reduce((s, x) => s + x.amount, 0);
   // Ứng lương tiền mặt lấy từ két (sổ ứng lương ở Bảng lương)
   const advRows = require('./advances').boxOnDate(date);
   const advances = advRows.reduce((s, x) => s + x.amount, 0);
   const total = float + topup + income - spent - reimb - lent - advances;
-  return { advances, advance_rows: advRows, float, target, topup, visits, tips, cards, debts, income, spent, spent_rows: spentRows, reimb, lent, swap_rows: swapRows, total, keep: Math.min(total, target), handover: Math.max(0, total - target), short: Math.max(0, target - total), invoices: n };
+  return { advances, advance_rows: advRows, float, target, topup, visits, tips, ship, cards, debts, income, spent, spent_rows: spentRows, reimb, lent, swap_rows: swapRows, total, keep: Math.min(total, target), handover: Math.max(0, total - target), short: Math.max(0, target - total), invoices: n };
 }
 
 // Từng phiếu trong ngày để đối chiếu khi chốt ca: hóa đơn (tách TM / CK / thẻ / tip), thu nợ, bán thẻ
@@ -102,6 +104,7 @@ function transfers(date) {
   }
   for (const d of sl.debts) if (d.method && d.method !== cash) rows.push({ kind: 'debt', code: d.code, name: d.name, method: d.method, amount: d.amount });
   for (const c of sl.cards) if (c.method && c.method !== cash) rows.push({ kind: 'card', code: c.code, name: c.name, method: c.method, amount: c.price });
+  for (const x of require('./ship').shipIn(date)) if (x.method && x.method !== cash) rows.push({ kind: 'ship', id: x.id, code: x.code, time: x.time, name: x.name, method: x.method, amount: x.amount });
   for (const s of db.prepare('SELECT amount, method, note FROM cash_swaps WHERE date=? ORDER BY id').all(date)) rows.push({ kind: 'swap', name: s.note || '', method: s.method, amount: s.amount });
   const by_method = {};
   for (const r of rows) by_method[r.method] = (by_method[r.method] || 0) + r.amount;

@@ -221,6 +221,10 @@ const DEFAULT_SETTINGS = {
   bank_info: '',
   receipt_footer: 'Cảm ơn quý khách đã tin chọn Nếp Hair. Hẹn gặp lại!',
   surcharge_salon_rate: '0.33',
+  // Vinh 02/01/2027: hạng mục phụ thu khi làm việc (cách nhau dấu phẩy, sửa ở Tham số) – giả định, Vinh sửa lại cho đúng
+  surcharge_cats: 'Ngoài giờ (sau 19h), Tóc dài / dày, Ngày lễ – Tết, Làm tại nhà khách, Khác',
+  // Từ tháng này phần phụ thu của nhân viên trả MÙNG 5 cùng tip (trang Chia tip), không nằm trong hoa hồng Bảng lương (mùng 10)
+  surcharge_tip_from: '2026-12', // Vinh chọn 02/01/2027: áp từ tháng 12/2026 (trả 05/01/2027)
   qr_bank: '', // mã ngân hàng cho QR chuyển khoản (VD: VCB, TCB, MB, 970436)
   qr_account: '',
   qr_name: '',
@@ -448,6 +452,13 @@ db.prepare("UPDATE visits SET discount_reason='Ưu đãi đặc biệt – giả
   if (!db.prepare('PRAGMA table_info(visits)').all().some((c) => c.name === 'group_pay')) db.exec('ALTER TABLE visits ADD COLUMN group_pay INTEGER NOT NULL DEFAULT 0');
   // Vinh 20/12: khách mượn tiền mặt của tiệm rồi chuyển khoản gộp khi thanh toán (đổi tiền) – KHÔNG phải doanh thu
   if (!db.prepare('PRAGMA table_info(visits)').all().some((c) => c.name === 'cash_lent')) db.exec('ALTER TABLE visits ADD COLUMN cash_lent INTEGER NOT NULL DEFAULT 0');
+  // Vinh 02/01/2027: phụ thu có HẠNG MỤC (JSON [{cat, amount}]) + tiền ship/gửi hàng hộ khách (thu hộ – chi hộ, không tính doanh số/HH)
+  { const vc = db.prepare('PRAGMA table_info(visits)').all().map((c) => c.name);
+    if (!vc.includes('surcharge_items')) db.exec('ALTER TABLE visits ADD COLUMN surcharge_items TEXT');
+    if (!vc.includes('ship_fee')) db.exec('ALTER TABLE visits ADD COLUMN ship_fee INTEGER NOT NULL DEFAULT 0');
+    if (!vc.includes('ship_note')) db.exec('ALTER TABLE visits ADD COLUMN ship_note TEXT');
+    if (!vc.includes('ship_source')) db.exec('ALTER TABLE visits ADD COLUMN ship_source TEXT');
+    if (!vc.includes('ship_method')) db.exec('ALTER TABLE visits ADD COLUMN ship_method TEXT'); }
 }
 module.exports = {
   diffObj, db, DATA_DIR, getSettings, num, audit, nextCode, GROUPS, GIFT_CARD };
