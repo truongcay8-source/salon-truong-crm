@@ -4006,7 +4006,7 @@ function payslip(r, uid, after) {
   const lk = !!r.locked;
   openModal(`Phiếu lương ${x.name} – tháng ${r.month.slice(5)}/${r.month.slice(0, 4)}`, `
     ${line('Ngày công', `${x.days}/${x.std_days}`, x.days_source + ((x.half_days || []).length ? ` · nửa công: ${x.half_days.map((d) => d.slice(8) + '/' + d.slice(5, 7)).join(', ')}` : '') + ((x.short_off_days || []).length ? ` · nghỉ vài giờ (vẫn đủ công): ${x.short_off_days.map((d) => d.slice(8) + '/' + d.slice(5, 7)).join(', ')}` : ''))}
-    ${line('(A) Lương cứng theo công', money(x.base), `${money(P.base_salary)} × ${x.days}/${x.std_days}`)}
+    ${line('(A) Lương cứng theo công', money(x.base), x.overtime ? `${money(x.base_std)} đủ ${x.std_days} công + vượt ${x.extra_days} công × ${money(x.day_rate)} = ${money(x.overtime)}` : `${money(P.base_salary)} × ${x.days}/${x.std_days}`)}
     ${line('(B) ' + esc(P.allowance_label || 'Phụ cấp'), money(x.allowance), I.errors ? `${I.errors} lỗi × ${money(P.error_penalty)}` : '')}
     ${line('(C) HH dịch vụ tự làm', `<a href="#" id="psl">${money(c.service)}</a>`, `DS tự làm ${money(x.sales)} · ${x.main_count} lượt — bấm để xem từng hóa đơn`)}
     ${line('(D) HH làm phụ', money(c.assist), x.assist_count + ' lượt phụ')}

@@ -103,7 +103,12 @@ function compute(month) {
     const daysAuto = att.has(u.id) ? att.get(u.id) : Math.max(0, std - (offs.get(u.id) || 0));
     const days = inp.days != null ? inp.days : daysAuto;
     const kpiPct = inp.kpi_pct != null ? inp.kpi_pct : 1;
-    const base = Math.round(p.base_salary * Math.min(1, days / std));
+    // Vinh 02/01/2027: công vượt chuẩn TRẢ THÊM, mỗi công = (lương cứng + phụ cấp ăn trưa) ÷ công chuẩn (như lương T11: 6tr/26)
+    const baseStd = Math.round(p.base_salary * Math.min(1, days / std));
+    const extraDays = Math.max(0, days - std);
+    const dayRate = (p.base_salary + (/ăn/i.test(p.allowance_label || '') ? p.allowance : 0)) / std;
+    const overtime = Math.round(extraDays * dayRate);
+    const base = baseStd + overtime;
     const allowance = Math.max(0, p.allowance - (inp.errors || 0) * p.error_penalty);
     const c = { service: s.main_commission || 0, assist: s.assistant_commission || 0, card: s.card_commission || 0, surcharge: s.surcharge_share || 0 };
     const commission = c.service + c.assist + c.card + c.surcharge;
@@ -132,7 +137,7 @@ function compute(month) {
       params: { ...p, bonus_tiers: tiers }, input: { days: inp.days ?? null, kpi_pct: inp.kpi_pct ?? null, errors: inp.errors || 0, advance: advManual, plus, minus, note: inp.note || '' },
       days, days_auto: daysAuto, half_days: halfDays.get(u.id) || [], short_off_days: shortOff.get(u.id) || [], days_source: inp.days != null ? 'nhập tay' : att.has(u.id) ? 'chấm công' : 'công chuẩn − ngày off', std_days: std, kpi_pct: kpiPct,
       sales: s.sales || 0, bonus_sales: bonusSales, gift_sales: s.gift_sales || 0, family_sales: s.family_sales || 0, by_group: s.by_group || {}, main_count: s.main_count || 0, assist_count: s.assist_count || 0,
-      base, allowance, commission_detail: c, commission, bonus_pct: bonusPct, bonus, bonus_parts: prog.parts, kpi, subtotal, floor_topup: topup,
+      base, base_std: baseStd, extra_days: extraDays, overtime, day_rate: Math.round(dayRate), allowance, commission_detail: c, commission, bonus_pct: bonusPct, bonus, bonus_parts: prog.parts, kpi, subtotal, floor_topup: topup,
       tip_shared: tipShared, tip_private: tipPrivate, plus, minus, advance, advance_manual: advManual, advance_list: A.rows, advance_logged: A.total, tip5, tip_paid: t.paid_amount != null, due10, warranty, warranty_list: s.warranty_list || [], net,
     };
   });
