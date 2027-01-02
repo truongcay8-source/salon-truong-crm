@@ -9,10 +9,10 @@ const SIZES = [['S', 'tóc ngắn'], ['M', 'ngang vai'], ['L', 'qua vai'], ['XL'
 
 // [nhóm, tên, giá (nghìn), % hoa hồng cho dịch vụ MỚI, tên cũ để đổi tên]
 const LIST = [
-  ['Cắt', 'Cắt tóc nữ – Director', 785, 0.1], ['Cắt', 'Cắt tóc nam – Director', 685, 0.1], ['Cắt', 'Cắt mái – Director', 150, 0.1, 'Cắt mái'],
-  ['Cắt', 'Cắt tóc nữ – Senior', 480, 0.1], ['Cắt', 'Cắt tóc nam – Senior', 360, 0.1], ['Cắt', 'Cắt mái – Senior', 100, 0.1],
-  ['Cắt', 'Cắt tóc nữ – Stylist', 360, 0.1], ['Cắt', 'Cắt tóc nam – Stylist', 240, 0.1], ['Cắt', 'Cắt mái – Stylist', 70, 0.1],
-  ['Cắt', 'Cắt tóc nữ – Junior', 280, 0.1], ['Cắt', 'Cắt tóc nam – Junior', 190, 0.1], ['Cắt', 'Cắt mái – Junior', 50, 0.1],
+  ['Cắt', 'Cắt tóc nữ – Director', 785, 0.13], ['Cắt', 'Cắt tóc nam – Director', 685, 0.13], ['Cắt', 'Cắt mái – Director', 150, 0.13, 'Cắt mái'],
+  ['Cắt', 'Cắt tóc nữ – Senior', 480, 0.13], ['Cắt', 'Cắt tóc nam – Senior', 360, 0.13], ['Cắt', 'Cắt mái – Senior', 100, 0.13],
+  ['Cắt', 'Cắt tóc nữ – Stylist', 360, 0.13], ['Cắt', 'Cắt tóc nam – Stylist', 240, 0.13], ['Cắt', 'Cắt mái – Stylist', 70, 0.13],
+  ['Cắt', 'Cắt tóc nữ – Junior', 280, 0.13], ['Cắt', 'Cắt tóc nam – Junior', 190, 0.13], ['Cắt', 'Cắt mái – Junior', 50, 0.13],
   ['Gội & chăm sóc', 'Rửa mặt', 60, 0.3], ['Gội & chăm sóc', 'Rửa mặt tẩy da chết', 120, 0.3, 'Tẩy da chết mặt'],
   ['Gội & chăm sóc', 'Đắp mặt nạ', 100, 0.3, 'Đắp mặt nạ (mask)'], ['Gội & chăm sóc', 'Tẩy da chết da đầu', 100, 0.3],
   ['Gội & chăm sóc', 'Massage đầu', 80, 0.3], ['Gội & chăm sóc', 'Ủ lạnh', 160, 0.3], ['Gội & chăm sóc', 'Gội', 100, 0.3],
