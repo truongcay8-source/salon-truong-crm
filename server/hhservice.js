@@ -39,7 +39,6 @@ function report(from, to, user) {
     const g = GROUPS.includes(i.grp) ? i.grp : 'Khác';
     return [keyOf(i), s ? s.name : String(i.name || '').trim() || 'Không tên', g];
   };
-  const rateOf = (grp) => (grp === 'Hóa chất' ? num('assistant_rate_chem') : num('assistant_rate'));
   // Chia số tiền của cả hóa đơn cho từng dòng theo trọng số; không có dòng nào → dòng "Khác"
   const spread = (v, uid, amount, list, weight, role) => {
     const w = list.map(weight), sum = w.reduce((a, x) => a + x, 0);
@@ -62,7 +61,7 @@ function report(from, to, user) {
       // Người phụ chung của phiếu: phần trích từ từng dòng không có phụ riêng (cách tính như splitCommission)
       const f = v.subtotal > 0 ? Math.max(0, v.total - (v.surcharge || 0)) / v.subtotal : 0;
       const list = its.filter((x) => x.assistant_id == null && (x.staff_id || v.main_staff_id) !== v.assistant_id);
-      spread(v, uid, amount, list, (x) => Math.min(Math.round(x.price * f * rateOf(x.grp)), Math.round(x.price * f * (x.commission_rate || 0))), 'Phụ');
+      spread(v, uid, amount, list, (x) => require('./logic').asstShare(x.grp, x.price, f, Math.round(x.price * f * (x.commission_rate || 0))), 'Phụ');
     }
   };
   const rep = L.salesReport(from, to, { role: 'owner' }, tap);

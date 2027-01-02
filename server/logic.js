@@ -119,19 +119,27 @@ function updateVisitNotes(input, user, existing) {
 
 // Hoa hồng từng dòng (Vinh chốt 26/11/2026): phần người phụ TRÍCH TỪ hoa hồng của dòng, cửa hàng không trả thêm.
 //  - Hóa chất: phụ 5% (assistant_rate_chem) → vd nhuộm 15%: có phụ = chính 10% + phụ 5%; tự làm tự phụ = chính 15%.
-//  - Dòng khác (cắt…): phụ 3% (assistant_rate) → cắt tự cắt tự phụ = thợ nhận cả 3%; có người phụ = người phụ nhận 3%.
+//  - Dòng khác (gội…): phụ 3% (assistant_rate) trích từ HH dòng.
+//  - Dòng CẮT (02/01/2027): chính nhận đủ 10%, phụ nhận thêm 3% (xem asstShare).
 // items: { price, grp, commission_rate, staff_id (null = thợ chính), assistant_id (null = theo phụ chung, 0 = không phụ, >0 = phụ riêng) }
+// Vinh 02/01/2027: dòng CẮT – người làm chính luôn nhận đủ % dòng (10%), người phụ nhận THÊM 3% (tiệm trả, tổng 13%).
+// Các nhóm khác giữ cách cũ: phần người phụ trích từ HH dòng.
+const ASST_EXTRA_GRPS = new Set(['Cắt']);
+const asstRateOf = (grp) => (grp === 'Hóa chất' ? num('assistant_rate_chem') : num('assistant_rate'));
+function asstShare(grp, price, factor, base) {
+  const s = Math.round(price * factor * asstRateOf(grp));
+  return ASST_EXTRA_GRPS.has(grp) ? s : Math.min(s, base);
+}
 function splitCommission(items, mainStaff, assistant, factor) {
   const on = (id) => { const u = id && db.prepare('SELECT commission_enabled FROM users WHERE id=?').get(id); return !!(u && u.commission_enabled); };
-  const rateOf = (grp) => (grp === 'Hóa chất' ? num('assistant_rate_chem') : num('assistant_rate'));
   let mainCommission = 0, assistantCommission = 0;
   for (const i of items) {
     const doer = i.staff_id || mainStaff;
     const base = Math.round(i.price * factor * (i.commission_rate || 0));
     const helper = i.assistant_id > 0 ? i.assistant_id : i.assistant_id === 0 ? null : assistant;
     let share = 0;
-    if (helper && helper !== doer) share = Math.min(Math.round(i.price * factor * rateOf(i.grp)), base);
-    i.commission = on(doer) ? base - share : 0;
+    if (helper && helper !== doer) share = asstShare(i.grp, i.price, factor, base);
+    i.commission = on(doer) ? (ASST_EXTRA_GRPS.has(i.grp) ? base : base - share) : 0;
     i.asst_commission = 0;
     if (helper && helper !== doer && on(helper)) {
       if (i.assistant_id > 0) i.asst_commission = share; else assistantCommission += share;
@@ -773,7 +781,7 @@ function dayMoney(date) {
   };
 }
 
-module.exports = { heldAmount, lineSurcharge, splitCommission, recalcCommissions, sameDayDupService,
+module.exports = { asstShare, ASST_EXTRA_GRPS, heldAmount, lineSurcharge, splitCommission, recalcCommissions, sameDayDupService,
   dayMoney,
   cardCommission, cardSplit,
   staffCustomerReport,
