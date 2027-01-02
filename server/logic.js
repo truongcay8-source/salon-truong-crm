@@ -472,6 +472,7 @@ function salesReport(from, to, user, tap) {
     by_group: { 'Cắt': 0, 'Gội & chăm sóc': 0, 'Hóa chất': 0, 'Bán sản phẩm': 0, 'Khác': 0 },
     sales: 0, gift_sales: 0, family_sales: 0, prod_net: 0, prod_excl: 0, product_commission: 0, assist_sales: 0, main_commission: 0, assistant_commission: 0, tip: 0,
     cards_count: 0, cards_amount: 0, card_commission: 0, total_commission: 0, hold_sales: 0, hold_list: [], late_sales: 0, late_list: [],
+    cut_base: 0, cut_comm: 0, cut_asst: 0, // HH cắt bậc thang (Bảng lương): DS cắt tự làm tính HH, HH cắt đang tính theo dòng, phần trích cho người phụ
   }]));
   const vById = new Map(visits.concat(late).map((v) => [v.id, v]));
   // Thẻ tri ân 1tr (chi phí cửa hàng): từ 17/12 KHÔNG tính hoa hồng phần trả bằng thẻ tri ân, và KHÔNG tính vào doanh số tổng để xét thưởng/hệ số
@@ -514,6 +515,13 @@ function salesReport(from, to, user, tap) {
     const kc = kf * (1 - giftRate(v)); // hệ số hoa hồng: đã trừ phần thẻ tri ân
     const f = v.subtotal > 0 ? Math.max(0, v.total - v.surcharge) / v.subtotal : 0;
     const net = Math.round(i.price * f * kf);
+    // Bậc thang HH cắt (Vinh 02/01/2027, anh Trường): gom DS cắt của người làm dòng (đã bỏ phần thẻ tri ân, phần treo), HH cắt dòng đang tính và phần người phụ được trích
+    if (i.grp === 'Cắt') {
+      m.cut_base += net * (1 - giftRate(v)); m.cut_comm += (i.commission || 0) * kc;
+      const doer = i.staff_id || i.main_staff_id;
+      const helper = i.assistant_id > 0 ? i.assistant_id : i.assistant_id === 0 ? null : v.assistant_id;
+      if (helper && helper !== doer) m.cut_asst += (i.assistant_id > 0 ? i.asst_commission || 0 : Math.min(Math.round(i.price * f * num('assistant_rate')), Math.round(i.price * f * (i.commission_rate || 0)))) * kc;
+    }
     const sc = scOf.get(i.id);
     if (sc) {
       const d = per.get(sc.doer); if (d) { d.surcharge_share += sc.doer_sc * kc; if (T) T('sc', sc.doer, sc.doer_sc * kc, { v, i }); }
@@ -560,7 +568,7 @@ function salesReport(from, to, user, tap) {
     if (k) { if (c.price > 0) k.cards_count++; k.cards_amount += c.price - Math.round((c.price * sh) / 100); k.card_commission += c.consultant_commission; if (T) T('card', c.consultant_id, c.consultant_commission, { c }); }
   }
   let rows = [...per.values()].map((r) => ({ ...r, sales: Math.round(r.sales), assist_sales: Math.round(r.assist_sales), main_commission: Math.round(r.main_commission), assistant_commission: Math.round(r.assistant_commission),
-      surcharge_share: Math.round(r.surcharge_share), product_commission: Math.round(r.product_commission),
+      surcharge_share: Math.round(r.surcharge_share), product_commission: Math.round(r.product_commission), cut_base: Math.round(r.cut_base), cut_comm: Math.round(r.cut_comm), cut_asst: Math.round(r.cut_asst),
       gift_sales: Math.round(r.gift_sales), family_sales: Math.round(r.family_sales), product_sales: r.prod_net, service_sales: Math.round(r.sales) - r.prod_net,
       // DS tính thưởng (nhân hệ số) = chỉ DS DỊCH VỤ tự làm − thẻ tri ân − người nhà. Không gồm: bán sản phẩm, bán thẻ, DS làm phụ
       bonus_sales: Math.round(r.sales) - r.prod_net - Math.round(r.gift_sales) - Math.round(r.family_sales) + Math.round(r.prod_excl),
