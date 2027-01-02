@@ -65,6 +65,8 @@ function progressive(tiers, sales) {
   return { bonus: parts.reduce((a, p) => a + p.bonus, 0), parts };
 }
 
+const HALF_OFF_MIN = 180; // nghỉ từ 3 tiếng trở lên trong ngày = nghỉ nửa ngày (giả định)
+const hmMin = (t) => { const m = String(t || '').match(/^(\d{1,2}):(\d{2})/); return m ? Number(m[1]) * 60 + Number(m[2]) : 0; };
 function compute(month) {
   const from = month + '-01', to = monthEnd(month);
   const sales = L.salesReport(from, to, { role: 'owner' });
@@ -72,10 +74,19 @@ function compute(month) {
   const params = new Map(db.prepare('SELECT * FROM payroll_params').all().map((p) => [p.user_id, p]));
   const inputs = new Map(db.prepare('SELECT * FROM payroll_inputs WHERE month=?').all(month).map((p) => [p.user_id, p]));
   const adv = require('./advances').byUser(month);
-  const att = new Map(db.prepare("SELECT user_id, COUNT(DISTINCT date) n FROM attendance WHERE kind='in' AND date BETWEEN ? AND ? GROUP BY user_id").all(from, to).map((r) => [r.user_id, r.n]));
   const offs = new Map();
-  for (const o of db.prepare("SELECT user_id, from_time, to_time FROM staff_off WHERE status='approved' AND date BETWEEN ? AND ?").all(from, to)) {
-    offs.set(o.user_id, (offs.get(o.user_id) || 0) + (o.from_time && o.to_time ? 0.5 : 1));
+  const offRows = db.prepare("SELECT user_id, date, from_time, to_time FROM staff_off WHERE status='approved' AND date BETWEEN ? AND ?").all(from, to);
+  for (const o of offRows) offs.set(o.user_id, (offs.get(o.user_id) || 0) + (o.from_time && o.to_time ? 0.5 : 1));
+  // Vinh 02/01/2027: ngày nghỉ nửa ngày chỉ tính 0,5 công rồi mới cộng. Nghỉ ngắn hơn HALF_OFF_MIN phút (vài giờ) vẫn tính đủ 1 công (giả định, chờ Vinh chốt).
+  const offMin = new Map();
+  for (const o of offRows) if (o.from_time && o.to_time) { const k = o.user_id + '|' + o.date; offMin.set(k, (offMin.get(k) || 0) + Math.max(0, hmMin(o.to_time) - hmMin(o.from_time))); }
+  const att = new Map(), halfDays = new Map(), shortOff = new Map();
+  for (const r of db.prepare("SELECT DISTINCT user_id, date FROM attendance WHERE kind='in' AND date BETWEEN ? AND ?").all(from, to)) {
+    const m = offMin.get(r.user_id + '|' + r.date) || 0;
+    const half = m >= HALF_OFF_MIN;
+    att.set(r.user_id, (att.get(r.user_id) || 0) + (half ? 0.5 : 1));
+    if (half) halfDays.set(r.user_id, [...(halfDays.get(r.user_id) || []), r.date]);
+    else if (m > 0) shortOff.set(r.user_id, [...(shortOff.get(r.user_id) || []), r.date]);
   }
   const users = db.prepare("SELECT id, full_name, level FROM users WHERE active=1 AND works<>0 ORDER BY CASE level WHEN 'Director' THEN 0 WHEN 'Senior' THEN 1 WHEN 'Stylist' THEN 2 WHEN 'Junior' THEN 3 ELSE 4 END, id").all();
   const ids = new Set(users.map((u) => u.id));
@@ -92,7 +103,12 @@ function compute(month) {
     const daysAuto = att.has(u.id) ? att.get(u.id) : Math.max(0, std - (offs.get(u.id) || 0));
     const days = inp.days != null ? inp.days : daysAuto;
     const kpiPct = inp.kpi_pct != null ? inp.kpi_pct : 1;
-    const base = Math.round(p.base_salary * Math.min(1, days / std));
+    // Vinh 02/01/2027: công vượt chuẩn TRẢ THÊM, mỗi công = (lương cứng + phụ cấp ăn trưa) ÷ công chuẩn (như lương T11: 6tr/26)
+    const baseStd = Math.round(p.base_salary * Math.min(1, days / std));
+    const extraDays = Math.max(0, days - std);
+    const dayRate = (p.base_salary + (/ăn/i.test(p.allowance_label || '') ? p.allowance : 0)) / std;
+    const overtime = Math.round(extraDays * dayRate);
+    const base = baseStd + overtime;
     const allowance = Math.max(0, p.allowance - (inp.errors || 0) * p.error_penalty);
     const c = { service: s.main_commission || 0, assist: s.assistant_commission || 0, card: s.card_commission || 0, surcharge: sales.surcharge_with_tip ? 0 : s.surcharge_share || 0 };
     // Từ tháng surcharge_tip_from: phụ thu trả mùng 5 cùng tip (trang Chia tip) – cộng vào thực nhận, trừ khỏi khoản mùng 10
@@ -121,9 +137,9 @@ function compute(month) {
     return {
       user_id: u.id, name: u.full_name, level: u.level || null, has_params: params.has(u.id),
       params: { ...p, bonus_tiers: tiers }, input: { days: inp.days ?? null, kpi_pct: inp.kpi_pct ?? null, errors: inp.errors || 0, advance: advManual, plus, minus, note: inp.note || '' },
-      days, days_auto: daysAuto, days_source: inp.days != null ? 'nhập tay' : att.has(u.id) ? 'chấm công' : 'công chuẩn − ngày off', std_days: std, kpi_pct: kpiPct,
+      days, days_auto: daysAuto, half_days: halfDays.get(u.id) || [], short_off_days: shortOff.get(u.id) || [], days_source: inp.days != null ? 'nhập tay' : att.has(u.id) ? 'chấm công' : 'công chuẩn − ngày off', std_days: std, kpi_pct: kpiPct,
       sales: s.sales || 0, bonus_sales: bonusSales, gift_sales: s.gift_sales || 0, family_sales: s.family_sales || 0, by_group: s.by_group || {}, main_count: s.main_count || 0, assist_count: s.assist_count || 0,
-      base, allowance, commission_detail: c, commission, bonus_pct: bonusPct, bonus, bonus_parts: prog.parts, kpi, subtotal, floor_topup: topup,
+      base, base_std: baseStd, extra_days: extraDays, overtime, day_rate: Math.round(dayRate), allowance, commission_detail: c, commission, bonus_pct: bonusPct, bonus, bonus_parts: prog.parts, kpi, subtotal, floor_topup: topup,
       tip_shared: tipShared, tip_private: tipPrivate, surcharge5: sc5, plus, minus, advance, advance_manual: advManual, advance_list: A.rows, advance_logged: A.total, tip5, tip_paid: t.paid_amount != null, due10, warranty, warranty_list: s.warranty_list || [], net,
     };
   });
