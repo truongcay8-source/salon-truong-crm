@@ -43,14 +43,31 @@ CREATE TABLE IF NOT EXISTS payroll_locks (
 );
 `);
 
+// Bậc thang HH cắt riêng từng người (Vinh 02/01/2027 – anh Trường, file Quy chế V2 "chính thức áp dụng"):
+// đạt bậc nào lấy % bậc đó × TOÀN BỘ DS cắt tự làm (không lũy tiến), HH = % lớn hơn giữa % theo cấp (cut_min_pct) và % bậc.
+// cut_asst_deduct=1: phần người phụ cắt (3%) trích từ HH này (tiệm không trả thêm).
+for (const [c, t] of [['cut_tiers', 'TEXT'], ['cut_min_pct', 'REAL NOT NULL DEFAULT 0'], ['cut_asst_deduct', 'INTEGER NOT NULL DEFAULT 1']]) {
+  if (!db.prepare('PRAGMA table_info(payroll_params)').all().some((x) => x.name === c)) db.exec(`ALTER TABLE payroll_params ADD COLUMN ${c} ${t}`);
+}
+function cutTier(p, s) {
+  const tiers = parseTiers(p.cut_tiers, true);
+  if (!tiers.length) return null;
+  const base = s.cut_base || 0;
+  const tierPct = tiers.reduce((a, t) => (base >= t.from ? t.pct : a), 0);
+  const pct = Math.max(tierPct, Number(p.cut_min_pct) || 0);
+  const gross = Math.round(base * pct);
+  const asst = p.cut_asst_deduct ? s.cut_asst || 0 : 0;
+  const amount = Math.max(0, gross - asst);
+  return { tiers, base, tier_pct: tierPct, min_pct: Number(p.cut_min_pct) || 0, pct, gross, asst, amount, line_comm: s.cut_comm || 0, adjust: amount - (s.cut_comm || 0) };
+}
 const isMonth = (m) => /^\d{4}-\d{2}$/.test(String(m || ''));
 const monthEnd = (m) => { const [y, mo] = m.split('-').map(Number); return new Date(Date.UTC(y, mo, 0)).toISOString().slice(0, 10); };
 // Bậc thưởng: "40000000:2, 60000000:4" hoặc [[40000000,0.02],…] → [{from, pct}] tăng dần
-function parseTiers(v) {
+function parseTiers(v, allowZero) {
   let arr = [];
   try { arr = Array.isArray(v) ? v : v ? JSON.parse(v) : []; } catch { arr = []; }
   return arr.map((t) => ({ from: Math.max(0, Number(t.from ?? t[0]) || 0), pct: Math.max(0, Number(t.pct ?? t[1]) || 0) }))
-    .filter((t) => t.from > 0 && t.pct > 0 && t.pct < 1).sort((a, b) => a.from - b.from);
+    .filter((t) => (allowZero ? t.from >= 0 : t.from > 0) && t.pct > 0 && t.pct < 1).sort((a, b) => a.from - b.from);
 }
 function tierFor(tiers, sales) { let pct = 0; for (const t of tiers) if (sales >= t.from) pct = t.pct; return pct; }
 // Vinh 30/11/2026: thưởng DS LŨY TIẾN TỪNG PHẦN (như thuế TNCN) – phần DS nằm trong bậc nào hưởng % bậc đó,
@@ -94,7 +111,7 @@ function compute(month) {
   for (const [uid] of adv) if (!ids.has(uid)) { const u = db.prepare('SELECT id, full_name, level FROM users WHERE id=?').get(uid); if (u) { users.push(u); ids.add(uid); } }
   for (const t of tips.shares) if (!ids.has(t.user_id) && t.amount) { users.push({ id: t.user_id, full_name: t.name }); ids.add(t.user_id); }
   const rows = users.map((u) => {
-    const p = params.get(u.id) || { base_salary: 0, std_days: 26, allowance: 0, error_penalty: 0, kpi_max: 0, bonus_tiers: null, floor_amount: 0, floor_until: null, floor_kpi_min: 0.7 };
+    const p = params.get(u.id) || { cut_tiers: null, cut_min_pct: 0, cut_asst_deduct: 1, base_salary: 0, std_days: 26, allowance: 0, error_penalty: 0, kpi_max: 0, bonus_tiers: null, floor_amount: 0, floor_until: null, floor_kpi_min: 0.7 };
     const inp = inputs.get(u.id) || {};
     const s = sales.rows.find((r) => r.user_id === u.id) || {};
     const t = tips.shares.find((r) => r.user_id === u.id) || {};
@@ -110,7 +127,8 @@ function compute(month) {
     const overtime = Math.round(extraDays * dayRate);
     const base = baseStd + overtime;
     const allowance = Math.max(0, p.allowance - (inp.errors || 0) * p.error_penalty);
-    const c = { service: s.main_commission || 0, assist: s.assistant_commission || 0, card: s.card_commission || 0, surcharge: s.surcharge_share || 0 };
+    const ct = cutTier(p, s);
+    const c = { service: (s.main_commission || 0) + (ct ? ct.adjust : 0), assist: s.assistant_commission || 0, card: s.card_commission || 0, surcharge: s.surcharge_share || 0 };
     const commission = c.service + c.assist + c.card + c.surcharge;
     const tiers = parseTiers(p.bonus_tiers);
     const bonusSales = s.bonus_sales || 0;
@@ -134,10 +152,10 @@ function compute(month) {
     const due10 = net - tip5;
     return {
       user_id: u.id, name: u.full_name, level: u.level || null, has_params: params.has(u.id),
-      params: { ...p, bonus_tiers: tiers }, input: { days: inp.days ?? null, kpi_pct: inp.kpi_pct ?? null, errors: inp.errors || 0, advance: advManual, plus, minus, note: inp.note || '' },
+      params: { ...p, bonus_tiers: tiers, cut_tiers: parseTiers(p.cut_tiers, true) }, input: { days: inp.days ?? null, kpi_pct: inp.kpi_pct ?? null, errors: inp.errors || 0, advance: advManual, plus, minus, note: inp.note || '' },
       days, days_auto: daysAuto, half_days: halfDays.get(u.id) || [], short_off_days: shortOff.get(u.id) || [], days_source: inp.days != null ? 'nhập tay' : att.has(u.id) ? 'chấm công' : 'công chuẩn − ngày off', std_days: std, kpi_pct: kpiPct,
       sales: s.sales || 0, bonus_sales: bonusSales, gift_sales: s.gift_sales || 0, family_sales: s.family_sales || 0, by_group: s.by_group || {}, main_count: s.main_count || 0, assist_count: s.assist_count || 0,
-      base, base_std: baseStd, extra_days: extraDays, overtime, day_rate: Math.round(dayRate), allowance, commission_detail: c, commission, bonus_pct: bonusPct, bonus, bonus_parts: prog.parts, kpi, subtotal, floor_topup: topup,
+      base, base_std: baseStd, extra_days: extraDays, overtime, day_rate: Math.round(dayRate), allowance, commission_detail: c, cut_tier: ct, commission, bonus_pct: bonusPct, bonus, bonus_parts: prog.parts, kpi, subtotal, floor_topup: topup,
       tip_shared: tipShared, tip_private: tipPrivate, plus, minus, advance, advance_manual: advManual, advance_list: A.rows, advance_logged: A.total, tip5, tip_paid: t.paid_amount != null, due10, warranty, warranty_list: s.warranty_list || [], net,
     };
   });
@@ -174,6 +192,12 @@ function mount(app, { OWNER }) {
       error_penalty: money(b.error_penalty), kpi_max: money(b.kpi_max), bonus_tiers: JSON.stringify(parseTiers(b.bonus_tiers).map((t) => [t.from, t.pct])),
       floor_amount: money(b.floor_amount), floor_until: L.isDate(b.floor_until) ? b.floor_until : null, floor_kpi_min: kmin, note: L.str(b.note),
     };
+    if (b.cut_tiers !== undefined) {
+      const ct = parseTiers(b.cut_tiers, true);
+      const mp = Number(b.cut_min_pct) || 0;
+      if (!(mp >= 0 && mp < 1)) throw bad('% cắt theo cấp 0–100%');
+      Object.assign(v, { cut_tiers: ct.length ? JSON.stringify(ct.map((t) => [t.from, t.pct])) : null, cut_min_pct: ct.length ? mp : 0, cut_asst_deduct: b.cut_asst_deduct === false || b.cut_asst_deduct === 0 ? 0 : 1 });
+    }
     const before = db.prepare('SELECT * FROM payroll_params WHERE user_id=?').get(uid);
     const ks = Object.keys(v);
     db.prepare(`INSERT INTO payroll_params(user_id,${ks.join(',')}) VALUES (?,${ks.map(() => '?').join(',')})
@@ -326,4 +350,4 @@ async function importPayroll(buffer, month, user, { apply = false, lock = false 
   return { month, sheet: x.sheet, rows, applied: apply, locked: apply && lock && !rows.some((r) => r.error) };
 }
 
-module.exports = { mount, compute, payroll, notLocked, parseTiers, progressive, importPayroll };
+module.exports = { mount, compute, payroll, notLocked, parseTiers, progressive, importPayroll, cutTier };
