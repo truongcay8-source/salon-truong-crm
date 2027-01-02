@@ -334,7 +334,7 @@ const DEFAULT_SERVICES = [
   ['Tẩy da chết da đầu', 160000, 'Gội & chăm sóc', 0.3], ['Tẩy da chết mặt', 120000, 'Gội & chăm sóc', 0.3],
   ['Rửa mặt', 60000, 'Gội & chăm sóc', 0.3], ['Tạo kiểu', 50000, 'Gội & chăm sóc', 0.03],
   ['Đắp mặt nạ (mask)', 100000, 'Gội & chăm sóc', 0.3], ['Ủ lạnh', 160000, 'Gội & chăm sóc', 0.3],
-  ['Bán sản phẩm', 0, 'Bán sản phẩm', 0.08],
+  ['Bán sản phẩm', 0, 'Bán sản phẩm', 0.1],
 ];
 const DEFAULT_CARD_TYPES = [
   ['Thẻ Bạc', 2000000, 2200000, 6], ['Thẻ Vàng', 5000000, 5750000, 12],

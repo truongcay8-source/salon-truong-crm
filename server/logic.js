@@ -127,6 +127,7 @@ function updateVisitNotes(input, user, existing) {
 const ASST_EXTRA_GRPS = new Set(['Cắt']);
 const asstRateOf = (grp) => (grp === 'Hóa chất' ? num('assistant_rate_chem') : num('assistant_rate'));
 function asstShare(grp, price, factor, base) {
+  if (grp === 'Bán sản phẩm') return 0; // Vinh: HH bán sản phẩm 10% không chia người phụ
   const s = Math.round(price * factor * asstRateOf(grp));
   return ASST_EXTRA_GRPS.has(grp) ? s : Math.min(s, base);
 }

@@ -45,3 +45,13 @@ test('HH cắt bậc thang riêng: % bậc × toàn bộ DS cắt, MAX với % t
   assert.equal(row.cut_tier.pct, 0.27, '% theo cấp cao hơn bậc → lấy % cấp');
   assert.equal(row.commission_detail.service, 10800000, 'tiệm trả thêm phụ: không trích');
 });
+
+test('bán sản phẩm: không chia người phụ; cắt: phụ cộng thêm 3%', () => {
+  const ids = db.prepare("SELECT id FROM users WHERE username IN ('duong','thu') ORDER BY username").all().map((x) => x.id);
+  const [duong, thu] = ids;
+  db.prepare('UPDATE users SET commission_enabled=1 WHERE id IN (?,?)').run(duong, thu);
+  const its = [{ price: 500000, grp: 'Bán sản phẩm', commission_rate: 0.1, staff_id: null, assistant_id: thu }, { price: 200000, grp: 'Cắt', commission_rate: 0.1, staff_id: null, assistant_id: thu }];
+  L.splitCommission(its, duong, null, 1);
+  assert.equal(its[0].commission, 50000); assert.equal(its[0].asst_commission, 0);
+  assert.equal(its[1].commission, 20000); assert.equal(its[1].asst_commission, 6000);
+});
