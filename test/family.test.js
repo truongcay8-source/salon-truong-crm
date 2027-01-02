@@ -953,7 +953,7 @@ test('lịch hẹn ghi 2 lần (cả bản Hoàn thành / Hủy, sau khi gộp t
   assert.ok(left.some((a) => a.id === keep));
 });
 
-test('hoa hồng người phụ trích từ hoa hồng dòng: nhuộm 15% có phụ = 10% + 5%, tự làm = 15%; cắt tự phụ = thợ nhận cả 3%', async () => {
+test('hoa hồng người phụ trích từ hoa hồng dòng: nhuộm 15% có phụ = 10% + 5%, tự làm = 15%; cắt: chính đủ % dòng, phụ thêm 3%', async () => {
   const c = client(); assert.equal((await c.post('/login', { username: 'vinh', password: 'moi-vinh' })).status, 200);
   db.prepare('UPDATE users SET commission_enabled=1 WHERE id IN (2,3,4,5)').run();
   const nh = db.prepare("SELECT id, commission_rate r FROM services WHERE grp='Hóa chất' AND commission_rate=0.15 AND active=1 LIMIT 1").get();
@@ -967,7 +967,9 @@ test('hoa hồng người phụ trích từ hoa hồng dòng: nhuộm 15% có ph
   r = await c.post('/visits', { ...base, time: '15:00', main_staff_id: 3, items: [{ service_id: cut.id, price: 500000 }] });
   assert.equal(r.data.main_commission, Math.round(500000 * cut.r));
   r = await c.post('/visits', { ...base, time: '17:00', main_staff_id: 3, assistant_id: 5, items: [{ service_id: cut.id, price: 500000 }] });
-  assert.equal(r.data.main_commission + r.data.assistant_commission, Math.round(500000 * cut.r), 'tổng không vượt hoa hồng dòng');
+  // Vinh 02/01/2027: dòng cắt – chính vẫn đủ % dòng, người phụ được thêm 3% (tổng 13% khi cắt 10%)
+  assert.equal(r.data.main_commission, Math.round(500000 * cut.r), 'chính không bị trích');
+  assert.equal(r.data.assistant_commission, 15000, 'phụ cắt thêm 3%');
   assert.ok(require('../server/logic').recalcCommissions('2026-11-01') > 0);
 });
 

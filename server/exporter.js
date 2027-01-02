@@ -37,8 +37,6 @@ async function exportWorkbook({ from, to, full }) {
     WHERE v.status='done' AND v.date BETWEEN ? AND ? ORDER BY v.date, v.time, v.id`).all(from, to);
   // Vinh 03/12: "Lượt làm" = MỖI DÒNG DỊCH VỤ 1 DÒNG, ít cột: ai làm chính, ai phụ, tiền, hoa hồng → lọc theo thợ là ra
   const L = require('./logic');
-  const st = require('./db').getSettings();
-  const rateA = (g) => Number(g === 'Hóa chất' ? st.assistant_rate_chem : st.assistant_rate) || 0;
   const users = new Map(db.prepare('SELECT id, full_name, commission_enabled FROM users').all().map((u) => [u.id, u]));
   const lines = [];
   for (const v of visits) {
@@ -50,7 +48,7 @@ async function exportWorkbook({ from, to, full }) {
       const hpId = i.assistant_id > 0 ? i.assistant_id : i.assistant_id === 0 ? null : v.assistant_id;
       const hp = hpId && hpId !== doer ? hpId : null;
       const base = Math.round(i.price * f * (i.commission_rate || 0));
-      const hhA = !hp ? 0 : i.assistant_id > 0 ? i.asst_commission || 0 : (users.get(hp) || {}).commission_enabled ? Math.min(Math.round(i.price * f * rateA(i.grp)), base) : 0;
+      const hhA = !hp ? 0 : i.assistant_id > 0 ? i.asst_commission || 0 : (users.get(hp) || {}).commission_enabled ? L.asstShare(i.grp, i.price, f, base) : 0;
       lines.push({ visit_id: v.id, date: v.date, code: v.code, customer_name: v.customer_name, service: i.name, grp: i.grp, main: (users.get(doer) || {}).full_name || '', asst: hp ? (users.get(hp) || {}).full_name || '' : '',
         amount: Math.round(i.price * f) + ((scm.get(i.id) || {}).full || 0), hh_main: i.commission || 0, hh_asst: hhA });
     }
