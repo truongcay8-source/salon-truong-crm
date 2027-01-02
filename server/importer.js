@@ -638,7 +638,7 @@ function customerResolver(summary, user) {
 }
 
 // ---------- Dịch vụ ----------
-const GROUP_RATE = { 'Hóa chất': 0.15, 'Cắt': 0.1, 'Gội & chăm sóc': 0.3, 'Bán sản phẩm': 0.1 };
+const GROUP_RATE = { 'Hóa chất': 0.15, 'Cắt': 0.13, 'Gội & chăm sóc': 0.3, 'Bán sản phẩm': 0.1 };
 function importServices(rows, summary) {
   for (const r of rows) {
     const name = asText(r.get('Dịch vụ'));
