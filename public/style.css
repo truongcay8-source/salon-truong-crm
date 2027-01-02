@@ -649,3 +649,15 @@ table.iss td{vertical-align:top}
 .hh-tbl tfoot td { border-top: 2px solid var(--line); background: var(--surface-2); }
 @media (max-width: 640px) { .hh-tbl td:first-child, .hh-tbl th:first-child { min-width: 104px; font-size: 13px; } .hh-tbl td, .hh-tbl th { padding-left: 5px; padding-right: 5px; } }
 .hh-tbl tfoot td:first-child, .hh-tbl tr.hh-g td:first-child { background: var(--surface-2); }
+/* Tìm khách trong lịch */
+.appt-q { position: relative; flex: 0 1 240px; min-width: 150px; }
+.appt-q input { width: 100%; min-height: 34px; padding: 4px 10px; font-size: 14px; }
+.appt-qr { position: absolute; top: calc(100% + 4px); left: 0; right: 0; min-width: 280px; max-height: 360px; overflow-y: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.18); z-index: 30; }
+.appt-qr a { display: block; padding: 7px 10px; border-bottom: 1px solid var(--line); color: var(--text); text-decoration: none; font-size: 13px; }
+.appt-qr a:hover { background: var(--surface-2); }
+.appt-qr.hidden { display: none; }
+@media (max-width: 640px) {
+  .appt-ctl .row { flex-wrap: wrap; overflow: visible; }
+  .appt-q { flex: 1 1 100%; order: 9; }
+  .appt-q input { min-height: 34px; font-size: 16px; }
+}

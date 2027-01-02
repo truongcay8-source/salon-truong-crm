@@ -531,6 +531,18 @@ app.post('/api/visits/:id/mark-paid', OWNER, (req, res) => {
   audit(req.user.id, 'visit_mark_paid', 'visit', v.id, { method: m });
   res.json({ ok: true });
 });
+// Tìm lịch theo tên / SĐT / ghi chú (không dấu), trong khoảng 1 năm trước → 1 năm sau
+app.get('/api/appointments/search', (req, res) => {
+  const fold = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd');
+  const q = fold(req.query.q).trim();
+  if (q.length < 2) return res.json([]);
+  const qd = q.replace(/\D/g, '');
+  const rows = db.prepare(`SELECT a.id, a.date, a.time, a.status, a.staff_id, a.note, COALESCE(c.name,a.guest_name) name, COALESCE(c.phone,a.guest_phone) phone, u.full_name staff_name
+    FROM appointments a LEFT JOIN customers c ON c.id=a.customer_id LEFT JOIN users u ON u.id=a.staff_id
+    WHERE a.date BETWEEN date(?, '-400 days') AND date(?, '+400 days') ORDER BY a.date DESC, a.time`).all(today(), today());
+  const hit = rows.filter((a) => fold(a.name).includes(q) || fold(a.note).includes(q) || (qd.length >= 4 && String(a.phone || '').replace(/\D/g, '').includes(qd)));
+  res.json(hit.slice(0, 60).map(({ phone, note, ...a }) => { void phone; void note; return a; }));
+});
 app.get('/api/appointments', (req, res) => {
   const from = L.isDate(req.query.from) ? req.query.from : today();
   const to = L.isDate(req.query.to) ? req.query.to : from;

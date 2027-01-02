@@ -1176,7 +1176,7 @@ VIEWS.appointments = async (main) => {
   const set = (p) => go('appointments', { date, ...(mine ? { mine: '1' } : {}), ...(mode !== 'grid' ? { view: mode } : {}), ...p });
   const top = header('Lịch hẹn', `${wday(date)} ${dmy(date)}`, `<button class="btn primary" id="newAppt">+ Đặt lịch</button>`) +
     `<div class="card appt-ctl"><div class="row"><button class="btn sm" id="prev">‹</button><input type="date" id="d" value="${date}" style="width:auto"><button class="btn sm" id="next">›</button>
-    <button class="btn sm" id="tod">Hôm nay</button><span class="spacer"></span>
+    <button class="btn sm" id="tod">Hôm nay</button><div class="appt-q"><input id="apQ" type="search" placeholder="Tìm khách trong lịch…" autocomplete="off"><div id="apQR" class="appt-qr hidden"></div></div><span class="spacer"></span>
     <button class="btn sm ${mine ? 'primary' : ''}" id="mine">${mine ? '✓ ' : ''}<span class="hide-m">Lịch </span>của tôi</button>
     <button class="btn sm" id="mode">${mode === 'grid' ? '☰<span class="hide-m"> Danh sách</span>' : '▦<span class="hide-m"> Bảng giờ</span>'}</button></div></div>`;
   let body;
@@ -1197,7 +1197,25 @@ VIEWS.appointments = async (main) => {
     await mountSheet($('#sheet', main), date);
   }
   $('#prev').onclick = () => set({ date: addDays(date, -1) }); $('#next').onclick = () => set({ date: addDays(date, 1) });
-  $('#tod').onclick = () => set({ date: S.today }); $('#d').onchange = (e) => set({ date: e.target.value });
+  $('#tod').onclick = () => set({ date: S.today });
+  // Ô ngày (Vinh 02/01): gõ tay không nhảy trang giữa chừng (gõ "2026" từng số từng ra năm 0002…) → chỉ đổi ngày khi gõ xong: Enter, rời ô, hoặc chọn trên lịch
+  const dIn = $('#d');
+  const goDate = () => { const v = dIn.value; if (/^(20\d\d)-\d\d-\d\d$/.test(v) && v !== date) set({ date: v }); };
+  let typing = false; // Chrome/Opera: lúc 'change' bắn giữa chừng, activeElement không còn là ô → dùng cờ focus/blur
+  dIn.onfocus = () => { typing = true; };
+  let dT;
+  // Chọn trên lịch bật ra hoặc gõ xong rồi dừng tay ~1,2 giây → mở ngày đó; đang gõ dở (năm 0002…) thì chờ
+  dIn.onchange = () => { clearTimeout(dT); dT = setTimeout(goDate, typing ? 1200 : 0); };
+  dIn.onblur = () => { typing = false; clearTimeout(dT); goDate(); };
+  dIn.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(dT); goDate(); } };
+  // Tìm khách trong lịch (1 năm trước → 1 năm sau), bấm kết quả → mở đúng ngày
+  const q = $('#apQ'), qr = $('#apQR'); let qT;
+  q.oninput = () => { clearTimeout(qT); const t = q.value.trim(); if (t.length < 2) { qr.classList.add('hidden'); return; }
+    qT = setTimeout(async () => { const rows = await api('/appointments/search?q=' + encodeURIComponent(t)).catch(() => []);
+      qr.innerHTML = rows.length ? rows.map((r) => `<a href="#" data-qd="${r.date}" class="${['cancelled', 'noshow'].includes(r.status) ? 'muted' : ''}"><b>${wday(r.date)} ${dmy(r.date)}</b> ${esc(r.time || '')} · ${esc(r.name || '')}${r.staff_name ? ` <span class="muted">· ${esc(r.staff_name)}</span>` : ''}${['cancelled', 'noshow'].includes(r.status) ? ' <span class="muted">(đã hủy)</span>' : ''}</a>`).join('') : '<div class="muted small" style="padding:8px">Không thấy lịch nào</div>';
+      qr.classList.remove('hidden');
+      $$('[data-qd]', qr).forEach((a) => (a.onclick = (e) => { e.preventDefault(); set({ date: a.dataset.qd }); })); }, 250); };
+  q.onkeydown = (e) => { if (e.key === 'Escape') { q.value = ''; qr.classList.add('hidden'); } };
   $('#mine').onclick = () => go('appointments', { date, ...(mine ? {} : { mine: '1' }) });
   $('#mode').onclick = () => go('appointments', { date, ...(mode === 'grid' ? { view: 'list' } : {}) });
   if (!$('#sheet', main)) $('#newAppt').onclick = () => apptForm({ date }, reload);
@@ -1335,7 +1353,7 @@ async function mountSheet(box, date) {
   jump();
   const sub = $('.top .sub'), dIn = $('#d');
   const onTop = () => { let cur = first; for (const tb of table.tBodies) { if (tb.offsetTop - hh() <= box.scrollTop + 4) cur = tb.dataset.day; else break; }
-    if (sub) sub.textContent = `${wday(cur)} ${dmy(cur)}`; if (dIn) dIn.value = cur; };
+    if (sub) sub.textContent = `${wday(cur)} ${dmy(cur)}`; if (dIn && document.activeElement !== dIn && !dIn.matches(':focus-within')) dIn.value = cur; };
   onTop();
   box.addEventListener('scroll', async () => {
     onTop();
