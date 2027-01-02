@@ -30,7 +30,7 @@ test('HH cắt bậc thang riêng: % bậc × toàn bộ DS cắt, MAX với % t
   L.saveVisit({ customer_id: c2, date: '2026-08-06', time: '10:00', main_staff_id: tr, payment_method: 'Tiền mặt', items: [{ service_id: cut, price: 20000000 }] }, owner);
   let row = P.compute('2026-08').rows.find((x) => x.user_id === tr);
   assert.equal(row.cut_tier, null, 'chưa cài bậc → theo % dịch vụ');
-  assert.equal(row.commission_detail.service, 2000000 - 600000 + 2000000, 'lượt có phụ: 10% − 3% phụ; tự cắt: 10%');
+  assert.equal(row.commission_detail.service, 2000000 + 2000000, 'Vinh 02/01: cắt chính luôn 10% (phụ 3% tiệm trả thêm)');
   const tiers = JSON.stringify([[0, 0.15], [25e6, 0.18], [35e6, 0.22], [50e6, 0.25], [70e6, 0.27], [90e6, 0.32]]);
   db.prepare('INSERT INTO payroll_params(user_id, cut_tiers, cut_min_pct, cut_asst_deduct) VALUES (?,?,0,1) ON CONFLICT(user_id) DO UPDATE SET cut_tiers=excluded.cut_tiers, cut_min_pct=0, cut_asst_deduct=1').run(tr, tiers);
   row = P.compute('2026-08').rows.find((x) => x.user_id === tr);
