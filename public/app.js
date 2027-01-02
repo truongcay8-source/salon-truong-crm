@@ -4009,6 +4009,7 @@ function payslip(r, uid, after) {
     ${line('(A) Lương cứng theo công', money(x.base), x.overtime ? `${money(x.base_std)} đủ ${x.std_days} công + vượt ${x.extra_days} công × ${money(x.day_rate)} = ${money(x.overtime)}` : `${money(P.base_salary)} × ${x.days}/${x.std_days}`)}
     ${line('(B) ' + esc(P.allowance_label || 'Phụ cấp'), money(x.allowance), I.errors ? `${I.errors} lỗi × ${money(P.error_penalty)}` : '')}
     ${line('(C) HH dịch vụ tự làm', `<a href="#" id="psl">${money(c.service)}</a>`, `DS tự làm ${money(x.sales)} · ${x.main_count} lượt — bấm để xem từng hóa đơn`)}
+    ${x.cut_tier ? line('↳ trong đó HH cắt bậc thang', money(x.cut_tier.amount), `DS cắt ${money(x.cut_tier.base)} × ${pct(x.cut_tier.pct)}${x.cut_tier.min_pct && x.cut_tier.pct === x.cut_tier.min_pct && x.cut_tier.tier_pct < x.cut_tier.min_pct ? ' (theo cấp)' : ''} = ${money(x.cut_tier.gross)}${x.cut_tier.asst ? ` − phụ cắt ${money(x.cut_tier.asst)}` : ''} (thay HH cắt theo dòng ${money(x.cut_tier.line_comm)})`) : ''}
     ${line('(D) HH làm phụ', money(c.assist), x.assist_count + ' lượt phụ')}
     ${c.card ? line('(E) HH bán thẻ', money(c.card)) : ''}
     ${c.surcharge ? line('(F) Phần phụ thu', money(c.surcharge)) : ''}
@@ -4051,6 +4052,9 @@ function payParams(x, after) {
     <label>Thưởng KPI tối đa (đ)<input name="kpi_max" inputmode="numeric" value="${P.kpi_max || ''}"></label>
     <label class="full">Bậc thưởng DS – lũy tiến từng phần: phần DS trên mốc nào hưởng % mốc đó (mỗi dòng: mốc DS = %)<textarea name="tiers" rows="4" placeholder="40000000 = 2&#10;60000000 = 4&#10;80000000 = 6">${P.bonus_tiers.map((t) => `${t.from} = ${Math.round(t.pct * 1000) / 10}`).join('\n')}</textarea>
       <span class="small muted">Đạt mốc nào nhận % đó trên toàn bộ DS tính thưởng.</span></label>
+    <label class="full">Bậc thang HH cắt riêng (bỏ trống = theo % từng dịch vụ). Mỗi dòng: từ DS cắt = %. Đạt bậc nào lấy % đó × toàn bộ DS cắt<textarea name="cut_tiers" rows="4" placeholder="0 = 15&#10;25000000 = 18&#10;35000000 = 22&#10;50000000 = 25&#10;70000000 = 27&#10;90000000 = 32">${(P.cut_tiers || []).map((t) => `${t.from} = ${Math.round(t.pct * 1000) / 10}`).join('\n')}</textarea></label>
+    <label>% cắt tối thiểu theo cấp (%)<input name="cut_min_pct" type="number" min="0" max="99" step="0.1" value="${P.cut_min_pct ? Math.round(P.cut_min_pct * 1000) / 10 : ''}"></label>
+    <label>Người phụ cắt<select name="cut_asst_deduct"><option value="1"${P.cut_asst_deduct !== 0 ? ' selected' : ''}>Trích từ HH này</option><option value="0"${P.cut_asst_deduct === 0 ? ' selected' : ''}>Tiệm trả thêm</option></select></label>
     <label>Sàn thu nhập (đ, bỏ trống = không)<input name="floor_amount" inputmode="numeric" value="${P.floor_amount || ''}"></label>
     <label>Sàn áp dụng đến ngày<input name="floor_until" type="date" value="${P.floor_until || ''}"></label>
     <label>KPI tối thiểu để được bù sàn (%)<input name="floor_kpi_min" type="number" min="0" max="100" value="${Math.round((P.floor_kpi_min ?? 0.7) * 100)}"></label>
@@ -4059,7 +4063,8 @@ function payParams(x, after) {
   $('#pp').onsubmit = (e) => { e.preventDefault(); const b = formData(e.target); guard(e.submitter || $("button.primary", e.target), async () => {
     const tiers = b.tiers.split('\n').map((l) => l.split(/[=:]/)).filter((p) => p.length === 2).map(([a, p]) => [num(a), Number(String(p).replace(',', '.').replace('%', '')) / 100]);
     await api('/payroll/params/' + x.user_id, { method: 'PUT', body: { base_salary: num(b.base_salary), std_days: b.std_days, allowance_label: b.allowance_label, allowance: num(b.allowance), error_penalty: num(b.error_penalty),
-      kpi_max: num(b.kpi_max), bonus_tiers: tiers, floor_amount: num(b.floor_amount), floor_until: b.floor_until, floor_kpi_min: Number(b.floor_kpi_min || 70) / 100, note: b.note } });
+      kpi_max: num(b.kpi_max), bonus_tiers: tiers, cut_tiers: b.cut_tiers.split('\n').map((l) => l.split(/[=:]/)).filter((p) => p.length === 2).map(([a, p]) => [num(a), Number(String(p).replace(',', '.').replace('%', '')) / 100]),
+      cut_min_pct: Number(String(b.cut_min_pct || 0).replace(',', '.')) / 100, cut_asst_deduct: b.cut_asst_deduct === '1', floor_amount: num(b.floor_amount), floor_until: b.floor_until, floor_kpi_min: Number(b.floor_kpi_min || 70) / 100, note: b.note } });
     toast('Đã lưu cài đặt lương'); closeModal(); after(); }); };
 }
 
