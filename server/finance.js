@@ -205,9 +205,9 @@ function report(month) {
   const fund = fundRows.reduce((a, r) => a + r.amount, 0);
   const spreadRows = mexp.filter((e) => e.spread_months > 1).map((e) => ({ id: e.id, date: e.date, note: String(e.note || '').replace(/ · từ sổ đặt lịch$/, ''), amount: e.amount, months: e.spread_months, share: e.share }));
   // Dòng tiền: tiền thật chi ra trong tháng (cả khoản chia tháng tính đủ ngày trả)
-  const fundCash = db.prepare(`SELECT COALESCE(SUM(amount),0) s FROM expenses WHERE kind='out' AND status='approved' AND date BETWEEN ? AND ?`).get(from, to).s;
+  const fundCash = db.prepare(`SELECT COALESCE(SUM(amount),0) s FROM expenses WHERE kind='out' AND status='approved' AND ship_visit_id IS NULL AND date BETWEEN ? AND ?`).get(from, to).s;
   // Khoản chi quỹ dễ bị TRÙNG với chi phí cố định (điện, internet, phần mềm, tiền nhà) hoặc KHÔNG phải chi phí (đổi tiền, ứng lương)
-  const fundFlags = db.prepare(`SELECT id, date, amount, note FROM expenses WHERE kind='out' AND status='approved' AND date BETWEEN ? AND ?`).all(from, to)
+  const fundFlags = db.prepare(`SELECT id, date, amount, note FROM expenses WHERE kind='out' AND status='approved' AND ship_visit_id IS NULL AND date BETWEEN ? AND ?`).all(from, to)
     .filter((e) => /điện|internet|wifi|youtube|youtobe|canva|capcut|phần mềm|tiền nhà|thuê nhà|đổi tiền|ứng lương|rút tiền/i.test(e.note || ''))
     .map((e) => ({ ...e, note: String(e.note).replace(/ · từ sổ đặt lịch$/, '') }));
 

@@ -8,6 +8,10 @@ const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v) => (v == null ? '—' : Number(v).toLocaleString('vi-VN') + 'đ');
+// Phụ thu có hạng mục (Vinh 02/01/2027): [{cat, amount}]; hóa đơn cũ chỉ có số tổng → 1 dòng "chưa ghi hạng mục"
+const scCats = (v) => { let c = []; try { c = v && v.surcharge_items ? JSON.parse(v.surcharge_items) : []; } catch { c = []; } return c.length ? c : v && v.surcharge ? [{ cat: 'Phụ thu (chưa ghi hạng mục)', amount: v.surcharge }] : []; };
+// Từ tháng surcharge_tip_from: phần phụ thu của nhân viên trả mùng 5 cùng tip
+const scTipOn = (date) => { const m = String((S.settings || {}).surcharge_tip_from || '').slice(0, 7); return /^\d{4}-\d{2}$/.test(m) && String(date || '').slice(0, 7) >= m; };
 const pct = (v) => (Math.round(Number(v || 0) * 1000) / 10) + '%';
 const dmy = (d) => (d ? d.split('-').reverse().join('/') : '');
 const isMgr = () => S.me && S.me.role !== 'staff';
@@ -867,7 +871,7 @@ VIEWS.pos = async (main) => {
   const C = r.cash, T = r.totals;
   // Nhân viên / quản lý (Vinh 31/12): chỉ thấy tiền chuyển khoản hôm nay để đối chiếu app ngân hàng; tiền mặt đếm mù
   const X = r.transfer;
-  const kindTx = { invoice: '', tip: 'tip · ', debt: 'thu nợ · ', card: 'bán thẻ · ', swap: 'đổi tiền · ' };
+  const kindTx = { invoice: '', tip: 'tip · ', ship: 'tiền ship · ', debt: 'thu nợ · ', card: 'bán thẻ · ', swap: 'đổi tiền · ' };
   const totStaff = X ? `<div class="card"><h3>Chuyển khoản hôm nay ${dmy(date)}</h3>
       ${Object.entries(X.by_method).map(([k, v]) => `<div class="stat-line"><span>${esc(k)}</span><b>${money(v)}</b></div>`).join('') || '<div class="small muted">Chưa có khoản chuyển khoản nào</div>'}
       ${X.rows.length ? `<details style="margin-top:6px"><summary>Từng khoản <span class="small muted">(${X.rows.length})</span></summary>
@@ -905,6 +909,7 @@ VIEWS.pos = async (main) => {
       <div class="stat-line"><span>Quỹ có sẵn đầu ngày${C.topup ? ' + nạp thêm' : ''}${C.float < C.target ? ` <span class="small warn-t">(hôm trước để lại thiếu ${money(C.target - C.float)})</span>` : ''}</span><b>${money(C.float + C.topup)}</b></div>
       <div class="stat-line"><span>+ Tiền mặt từ hóa đơn (${C.invoices} hóa đơn)</span><b>${money(C.visits)}</b></div>
       ${C.tips ? `<div class="stat-line"><span>+ Tip chung trả tiền mặt</span><b>${money(C.tips)}</b></div>` : ''}
+      ${C.ship ? `<div class="stat-line"><span>+ Tiền ship khách trả tiền mặt <span class="small muted">(phiếu chi ship lấy từ két nằm ở dòng chi)</span></span><b>${money(C.ship)}</b></div>` : ''}
       ${C.cards ? `<div class="stat-line"><span>+ Bán thẻ tiền mặt</span><b>${money(C.cards)}</b></div>` : ''}
       ${C.debts ? `<div class="stat-line"><span>+ Thu nợ tiền mặt</span><b>${money(C.debts)}</b></div>` : ''}
       <div class="stat-line"><span>− Chi lấy từ két${C.spent_rows.length ? ` <span class="small muted">${C.spent_rows.map((x) => esc(x.note || '') + ' ' + money(x.amount) + (x.by_name ? ' (' + esc(x.by_name) + ')' : '') + (x.status === 'pending' ? ' ⏳' : '')).join(' · ')}</span>` : ''}</span><b>${money(C.spent + C.reimb)}</b></div>
@@ -1101,10 +1106,11 @@ async function showReceipt(id) {
     ${line('Số', esc(v.code))}${line('Ngày', `${dmy(v.date)} ${esc(v.time || '')}`)}
     ${line('Khách', esc(v.customer_name))}${line('Thợ', esc(v.main_staff_name || '') + (v.assistant_name ? ' + ' + esc(v.assistant_name) : ''))}
     <hr>${v.items.map((i) => line(esc(i.name) + (i.disc ? ` <span class="small muted">(gốc ${money(i.list_price)}, giảm ${money(i.disc)})</span>` : ''), money(i.price))).join('')}
-    ${v.surcharge ? line('Phụ thu', money(v.surcharge)) : ''}${v.discount ? line('Giảm giá' + (v.line_disc ? ' cả phiếu' : '') + (v.discount_reason ? ` (${esc(v.discount_reason)})` : ''), '−' + money(v.discount)) : ''}${v.line_disc && !v.discount && v.discount_reason ? line(`<span class="small muted">Lý do giảm: ${esc(v.discount_reason)}</span>`, '') : ''}
+    ${v.surcharge ? scCats(v).map((c) => line('Phụ thu · ' + esc(c.cat), money(c.amount))).join('') : ''}${v.discount ? line('Giảm giá' + (v.line_disc ? ' cả phiếu' : '') + (v.discount_reason ? ` (${esc(v.discount_reason)})` : ''), '−' + money(v.discount)) : ''}${v.line_disc && !v.discount && v.discount_reason ? line(`<span class="small muted">Lý do giảm: ${esc(v.discount_reason)}</span>`, '') : ''}
     <hr>${line('Tổng dịch vụ', money(v.total), true)}
     ${v.card_paid ? line(`Trừ thẻ ${esc(v.card_code || '')}`, '−' + money(v.card_paid)) : ''}
-    ${line('Khách thanh toán', money(paid), true)}${v.payment_method && paid ? line('Hình thức', esc(v.payment_method)) : ''}
+    ${v.ship_fee ? line('Tiền ship / gửi hàng' + (v.ship_note ? ` <span class="small muted">(${esc(v.ship_note)})</span>` : ''), money(v.ship_fee)) : ''}
+    ${line('Khách thanh toán', money(paid + (v.ship_fee || 0)), true)}${v.payment_method && paid ? line('Hình thức', esc(v.payment_method)) : ''}
     ${v.debt ? line(v.debt_paid_at ? `Đã trả nợ ${dmy(v.debt_paid_at)}` : 'CÒN NỢ', money(v.debt_left != null && !v.debt_paid_at ? v.debt_left : v.debt), true) : ''}
     ${(v.debt_history || []).map((p) => line(`<span class="small muted">${dmy(p.date)} · ${p.kind === 'waive' ? 'Không phải trả' + (p.note ? ' (' + esc(p.note) + ')' : '') : 'Trả nợ ' + esc(p.method || '')}</span>`, `<span class="small muted">${money(p.amount)}</span>`)).join('')}
     ${v.tip ? line('Tip cho thợ', money(v.tip)) : ''}
@@ -1115,8 +1121,8 @@ async function showReceipt(id) {
     <hr><div class="rc-c">${esc(s.footer || 'Cảm ơn quý khách!')}</div></div>`;
   const text = [`${s.name} – HÓA ĐƠN ${v.code}`, `Ngày: ${dmy(v.date)} ${v.time || ''}`, `Khách: ${v.customer_name}`, '',
     ...v.items.map((i) => `• ${i.name}: ${money(i.price)}`),
-    v.surcharge ? `• Phụ thu: ${money(v.surcharge)}` : '', v.discount ? `• Giảm giá: −${money(v.discount)}` : '',
-    `Tổng dịch vụ: ${money(v.total)}`, v.card_paid ? `Trừ thẻ: −${money(v.card_paid)}` : '', `Thanh toán: ${money(paid)}${v.payment_method && paid ? ' (' + v.payment_method + ')' : ''}`, v.debt && !v.debt_paid_at ? `Còn nợ: ${money(v.debt)}` : '',
+    ...(v.surcharge ? scCats(v).map((c) => `• Phụ thu ${c.cat}: ${money(c.amount)}`) : []), v.discount ? `• Giảm giá: −${money(v.discount)}` : '',
+    `Tổng dịch vụ: ${money(v.total)}`, v.card_paid ? `Trừ thẻ: −${money(v.card_paid)}` : '', v.ship_fee ? `Tiền ship: ${money(v.ship_fee)}` : '', `Thanh toán: ${money(paid + (v.ship_fee || 0))}${v.payment_method && paid ? ' (' + v.payment_method + ')' : ''}`, v.debt && !v.debt_paid_at ? `Còn nợ: ${money(v.debt)}` : '',
     r.card_balance != null ? `Số dư thẻ còn lại: ${money(r.card_balance)}` : '',
     ...(v.warranties && v.warranties.length ? ['', 'BẢO HÀNH:', ...warrantyLines(v.warranties), WARRANTY_EXCLUDE] : []), '', s.footer || ''].filter((x, i, arr) => x !== '' || (arr[i - 1] !== '' && i > 0)).join('\n');
   // Lãnh đạo sửa / xóa lần trả nợ đã ghi (không in ra hóa đơn)
@@ -2118,7 +2124,7 @@ async function visitForm(v = {}, after) {
     <div><label>Người nhận khách *</label><select name="main_staff_id" required>${staffOptions(v.main_staff_id || (!isMgr() ? S.me.id : null))}</select><input type="hidden" name="assistant_id" value=""></div>
     <div class="full"><label>Dịch vụ – mỗi dòng chọn <b>ai làm chính</b> và <b>ai phụ</b> (hoa hồng tính theo từng dòng)</label><div id="guessNote" class="small"></div><div id="items"></div><div class="small who-did" id="whoDid"></div><div class="row"><div style="flex:1;min-width:200px" id="vSvcS"></div><button type="button" class="btn sm" id="addItem">+ Thêm dòng</button><button type="button" class="btn sm" id="scanItem">📷 Quét SP bán</button></div>
       ${S.materials.length ? `<div class="prd-box"><input id="vPrdQ" placeholder="🛍 Bán sản phẩm: gõ tên / mã (vd: reuzel, sáp, gel…)" autocomplete="off"><div id="vPrdL" class="prd-list hidden"></div></div>` : ''}</div>
-    <div><label>Phụ thu</label><input type="number" name="surcharge" min="0" step="1000" value="${v.surcharge || ''}"></div>
+    <div><label>Phụ thu khi làm việc</label><input type="hidden" name="surcharge" value="${v.surcharge || ''}"><div id="scRows"></div><button type="button" class="btn sm" id="scAdd">+ Phụ thu</button></div>
     <div><label>Giảm giá</label><div class="row" style="gap:6px;flex-wrap:nowrap"><input type="number" name="discount" min="0" step="1000" value="${v.discount || ''}" style="flex:1;min-width:0">
       <input type="number" id="discPct" min="0" max="100" step="1" placeholder="%" title="Giảm theo % tiền dịch vụ" style="width:70px"><span class="muted">%</span></div>
       <div class="row" style="gap:4px;margin-top:4px">${[10, 15, 20, 30, 50].map((p) => `<button type="button" class="btn sm" data-dpct="${p}">${p}%</button>`).join('')}<button type="button" class="btn sm" data-dpct="0">Bỏ</button></div>
@@ -2126,6 +2132,10 @@ async function visitForm(v = {}, after) {
       <div class="small muted" id="discTxt"></div></div>
     <div class="full" id="discRW" style="${v.discount ? '' : 'display:none'}"><label>Lý do giảm (bắt buộc khi có giảm)</label><input name="discount_reason" list="reasons" value="${esc(v.discount_reason || '')}">
       <datalist id="reasons"><option value="Khách quen"><option value="Khách giới thiệu"><option value="Khuyến mãi"><option value="Bù lỗi dịch vụ"><option value="Ưu đãi đặc biệt"><option value="Trẻ em dưới 13 tuổi (giảm 50%)"></datalist></div>
+    <details class="full shipbox" ${v.ship_fee ? 'open' : ''}><summary>🚚 Ship / gửi hàng hộ khách <span class="small muted">(cộng vào tiền khách trả · tiệm ứng trả ship → tự ghi phiếu chi · không tính doanh số)</span></summary>
+      <div class="form-grid" style="margin:6px 0 0"><div><label>Tiền ship</label><input type="number" name="ship_fee" min="0" step="1000" value="${v.ship_fee || ''}"></div>
+      <div><label>Tiệm trả ship bằng</label><select name="ship_source"><option value="fund" ${!v.ship_source || v.ship_source === 'fund' ? 'selected' : ''}>Tiền mặt ở két</option>${isMgr() || v.ship_source === 'owner' ? `<option value="owner" ${v.ship_source === 'owner' ? 'selected' : ''}>Chủ trả riêng (CK)</option>` : ''}<option value="staff" ${v.ship_source === 'staff' ? 'selected' : ''}>Nhân viên ứng trước</option></select></div>
+      <div class="full"><label>Ghi chú ship</label><input name="ship_note" placeholder="VD: Grab gửi sáp về nhà khách, mã đơn…" value="${esc(v.ship_note || '')}"></div></div></details>
     <div id="cardBox" class="full"></div>
     <div class="full"><div class="totals" id="tot"></div></div>
     <details class="full hairbox" id="hairBox"><summary>💇 Lưu ý khách & thông tin tóc <span class="small muted" id="hairSum">(bấm để mở)</span></summary>
@@ -2159,6 +2169,21 @@ async function visitForm(v = {}, after) {
     </div><div class="err"></div><div class="modal-foot">${isEdit && isOwner() ? '<button type="button" class="btn danger" id="delV">Xóa lượt</button><span class="spacer"></span>' : ''}
     <button type="button" class="btn" onclick="closeModal()">Hủy</button>${!v.debt_paid_at && !(v.debt_history || []).length ? '<button type="button" class="btn" id="vfHold" title="Chưa thu tiền, để đó thanh toán sau">⏸ Lưu tạm</button>' : ''}<button class="btn primary" id="vfSave">${v.pending ? '💰 Thanh toán' : 'Lưu lượt làm'}</button></div></form>`, true);
   const f = $('#vf');
+  // Phụ thu có hạng mục: mỗi dòng 1 hạng mục + số tiền; tổng ghi vào ô ẩn "surcharge"
+  const scItems = scCats(v).map((c) => ({ ...c }));
+  if (scItems.length === 1 && /chưa ghi/.test(scItems[0].cat)) scItems[0].cat = 'Khác';
+  const scOpts = (cur) => [...new Set([...(S.settings.surcharge_cats || []), 'Khác', cur].filter(Boolean))].map((c) => `<option ${c === cur ? 'selected' : ''}>${esc(c)}</option>`).join('');
+  const scSum = () => scItems.reduce((a, x) => a + (Number(x.amount) || 0), 0) || '';
+  function renderSc() {
+    f.surcharge.value = scSum();
+    $('#scRows').innerHTML = scItems.map((x, k) => `<div class="row" style="gap:4px;flex-wrap:nowrap;margin-bottom:4px"><select data-scc="${k}" style="flex:1;min-width:0">${scOpts(x.cat)}</select><input type="number" data-sca="${k}" min="0" step="1000" value="${x.amount || ''}" placeholder="số tiền" style="width:110px"><button type="button" class="btn sm ghost" data-scx="${k}" title="Bỏ dòng">✕</button></div>`).join('');
+    $$('[data-scc]', f).forEach((el) => (el.onchange = () => { scItems[el.dataset.scc].cat = el.value; }));
+    $$('[data-sca]', f).forEach((el) => (el.oninput = () => { scItems[el.dataset.sca].amount = Number(el.value) || 0; f.surcharge.value = scSum(); calc(); }));
+    $$('[data-scx]', f).forEach((el) => (el.onclick = () => { scItems.splice(Number(el.dataset.scx), 1); renderSc(); calc(); }));
+  }
+  function addSc(cat, amount) { scItems.push({ cat, amount: amount || 0 }); renderSc(); calc(); const inp = $$('[data-sca]', f).pop(); if (inp && !amount) inp.focus(); }
+  renderSc();
+  $('#scAdd').onclick = () => addSc((S.settings.surcharge_cats || [])[0] || 'Khác', 0);
   let cards = [];
   // Khách trả dư so với số phải trả → phần dư tự vào TIP CHUNG (chia đều người đi làm hôm đó)
   let due = 0;
@@ -2213,7 +2238,7 @@ async function visitForm(v = {}, after) {
     if (g.items.length) {
       const st = f.main_staff_id.value;
       items = g.items.map((i) => ({ service_id: i.service_id, price: i.price, staff_id: st || '' }));
-      if (g.surcharge && !Number(f.surcharge.value)) f.surcharge.value = g.surcharge;
+      if (g.surcharge && !Number(f.surcharge.value)) addSc('Khác', g.surcharge);
       renderItems(); autoRecipe();
       $('#guessNote').innerHTML = `<div class="debt-note" style="margin:0 0 6px;padding:6px 8px;border-radius:8px">Đã điền theo ô sổ: <b>${esc(g.note)}</b> – kiểm tra lại dịch vụ, giá trước khi thu</div>`;
     }
@@ -2283,20 +2308,22 @@ async function visitForm(v = {}, after) {
         ? (total > 0 ? `🎁 Thẻ tri ân dùng 1 lần: trừ <b>${money(cardPaid)}</b>${bal > cardPaid ? `, <span style="color:var(--bad)">bỏ ${money(bal - cardPaid)}</span> (không giữ cho lần sau)` : ''}. Lưu xong thẻ tự đóng.` : `🎁 Thẻ tri ân ${money(bal)} – thêm dịch vụ để tính tiền trừ.`)
         : `Số dư khả dụng ${money(bal)}`;
     }
+    const ship = Math.max(0, Number(f.ship_fee.value || 0));
     $('#tot').innerHTML = `${sub !== total ? `<div class="row"><span>Tạm tính</span><span class="num">${money(sub)}</span></div>` : ''}
       <div class="row"><span>Doanh số lượt này</span><span class="num big">${money(total)}</span></div>
       ${cardSel ? `<div class="row"><span>Trừ thẻ</span><span class="num">−${money(cardPaid)}</span></div>` : ''}
-      <div class="row"><span><b>Khách cần trả</b></span><span class="num big">${money(Math.max(0, total - cardPaid))}</span></div>
-      ${debtNow() ? `<div class="row" style="color:var(--bad)"><span>Ghi nợ (trả sau)</span><span class="num">−${money(debtNow())}</span></div><div class="row"><span><b>Thu bây giờ</b></span><span class="num big">${money(Math.max(0, total - cardPaid - debtNow()))}</span></div>` : ''}${(() => { due = Math.max(0, total - cardPaid); setTimeout(() => { paidSync(); qrSync(); }); return ''; })()}
+      ${ship ? `<div class="row"><span>+ Tiền ship (thu hộ, không tính doanh số)</span><span class="num">${money(ship)}</span></div>` : ''}
+      <div class="row"><span><b>Khách cần trả</b></span><span class="num big">${money(Math.max(0, total - cardPaid) + ship)}</span></div>
+      ${debtNow() ? `<div class="row" style="color:var(--bad)"><span>Ghi nợ (trả sau)</span><span class="num">−${money(debtNow())}</span></div><div class="row"><span><b>Thu bây giờ</b></span><span class="num big">${money(Math.max(0, total - cardPaid - debtNow()) + ship)}</span></div>` : ''}${(() => { due = Math.max(0, total - cardPaid) + ship; setTimeout(() => { paidSync(); qrSync(); }); return ''; })()}
       ${Number(f.surcharge.value) > 0 ? (() => { const sc = Number(f.surcharge.value), r = S.settings.surcharge_salon_rate ?? 0.33, st = sc - Math.round(sc * r), as = f.assistant_id.value ? Math.floor(st / 2) : 0;
-        return `<div class="row small muted"><span>Phụ thu chia: cửa hàng ${money(sc - st)} (${Math.round(r * 100)}%) · thợ ${money(st)} – chia theo từng dòng dịch vụ cho chính/phụ của dòng đó</span></div>`; })() : ''}
+        return `<div class="row small muted"><span>Phụ thu chia: cửa hàng ${money(sc - st)} (${Math.round(r * 100)}%) · nhân viên ${money(st)} – chia theo từng dòng dịch vụ cho chính/phụ của dòng đó${scTipOn(f.date.value) ? ', trả mùng 5 cùng tip' : ''}</span></div>`; })() : ''}
       ${f.time.value >= '19:00' && sub && !Number(f.surcharge.value) ? `<div class="row small" style="color:var(--warn)"><span>Lịch sau 19:00: phụ thu 10% theo bảng giá</span><button type="button" class="btn sm" id="eveSur">+ ${money(Math.round(sub * 0.1 / 1000) * 1000)}</button></div>` : ''}
       ${isOwner() && (used.length || items.some((i) => i.material_id)) ? (() => {
         const cost = Math.round(used.reduce((t, u) => { const m = matById(u.material_id); return t + (m ? toUnits(m, u.amt || 0) * (m.avg_cost || 0) : 0); }, 0)
           + items.reduce((t, i) => { const m = i.material_id && matById(i.material_id); return t + (m ? (i.qty || 1) * (m.avg_cost || 0) : 0); }, 0));
         return `<div class="row small muted"><span>Giá cốt (hóa chất + giá vốn SP) · chỉ Lãnh đạo thấy</span><span class="num">${money(cost)} · lãi gộp ${money(total - cost)}${total ? ' (' + Math.round((total - cost) / total * 100) + '%)' : ''}</span></div>`;
       })() : ''}`;
-    const es = $('#eveSur'); if (es) es.onclick = () => { f.surcharge.value = Math.round(sub * 0.1 / 1000) * 1000; calc(); };
+    const es = $('#eveSur'); if (es) es.onclick = () => addSc((S.settings.surcharge_cats || []).find((c) => /19|ngoài giờ/i.test(c)) || 'Ngoài giờ (sau 19h)', Math.round(sub * 0.1 / 1000) * 1000);
   };
   const renderUsed = () => {
     const box = $('#used'); if (!box) return;
@@ -2523,7 +2550,7 @@ async function visitForm(v = {}, after) {
   }
   const vss = svcSearch('vSvcQ', (sv) => { const empty = items.findIndex((i) => !i.service_id && !i.name); const it = { service_id: sv.id, price: sv.price }; levelSwap(it, f.main_staff_id.value); if (empty >= 0) items[empty] = it; else items.push(it); renderItems(); });
   $('#vSvcS').innerHTML = vss.html; vss.bind();
-  for (const n of ['surcharge', 'discount', 'time']) f[n].addEventListener('input', calc);
+  for (const n of ['discount', 'time', 'ship_fee']) f[n].addEventListener('input', calc);
   f.discount.addEventListener('input', () => { $('#discPct').value = ''; calc(); }); // gõ số tiền giảm → bỏ %
   const setPct = (p) => {
     $('#discPct').value = p || '';
@@ -2552,6 +2579,8 @@ async function visitForm(v = {}, after) {
         : { service_id: i.service_id || null, name: i.name, price: i.price === '' ? null : Number(i.price), disc: i.disc || 0, staff_id: Number(i.staff_id) || null, assistant_id: i.assistant_id === '' || i.assistant_id == null ? null : Number(i.assistant_id) })), appointment_id: v.appointment_id };
       if ($('#used')) body.materials = used.filter((u) => u.material_id && Number(u.amt) > 0).map((u) => ({ material_id: u.material_id, qty: toUnits(matById(u.material_id), u.amt) }));
       if (body.card_id && body.card_paid === '') body.card_paid = 0;
+      body.surcharge_items = scItems.filter((x) => Number(x.amount) > 0).map((x) => ({ cat: x.cat, amount: Number(x.amount) }));
+      body.ship_fee = Number(f.ship_fee.value || 0);
       if ($('#pay2Box').style.display === 'none') { body.pay2_method = ''; body.pay2_amount = 0; }
       let saved;
       try { saved = await api(isEdit ? '/visits/' + v.id : '/visits', { method: isEdit ? 'PUT' : 'POST', body }); }
@@ -3536,14 +3565,14 @@ VIEWS.sales = async (main) => {
       ${x.product_commission ? `<div class="stat-line"><span class="muted">HH bán sản phẩm</span><b>${money(x.product_commission)}</b></div>` : ''}
       <div class="stat-line"><span class="muted">HH làm phụ</span><b>${money(x.assistant_commission)}</b></div>
       <div class="stat-line"><span class="muted">HH bán thẻ (${x.cards_count} thẻ)</span><b>${money(x.card_commission)}</b></div>
-      ${x.surcharge_share ? `<div class="stat-line"><span class="muted">Phần phụ thu được chia</span><b>${money(x.surcharge_share)}</b></div>` : ''}
+      ${x.surcharge_share ? `<div class="stat-line"><span class="muted">Phần phụ thu được chia${r.surcharge_with_tip ? ' (trả mùng 5 cùng tip, không cộng vào tổng HH)' : ''}</span><b>${money(x.surcharge_share)}</b></div>` : ''}
       <div class="stat-line"><span>Tổng hoa hồng (tạm tính)</span><b>${money(x.total_commission)}</b></div>
       <div class="stat-line"><span class="muted">Tip khách ghi ở lượt</span><b>${money(x.tip)}</b></div></div>`).join('') : ''}
     <div class="card ${!isOwner() ? 'hidden' : ''}"><h3>Theo nhân viên <a href="#hhsvc" class="small" style="font-weight:400;margin-left:8px">Hoa hồng theo từng dịch vụ ›</a></h3><div class="table-wrap"><table class="sales-split"><thead>
       <tr><th rowspan="2">Nhân viên</th><th class="grp-svc" colspan="${GS.length + 5}">① DOANH SỐ DỊCH VỤ tự làm → xét thưởng / nhân hệ số</th><th class="grp-own" colspan="3">② DOANH SỐ RIÊNG – KHÔNG cộng vào ①</th><th class="grp-hh" colspan="6">③ HOA HỒNG</th><th rowspan="2" class="num">Tip</th></tr>
       <tr>${GS.map((g) => `<th class="num grp-svc">${esc(g)}</th>`).join('')}<th class="num grp-svc">Khác + phụ thu</th><th class="num grp-svc">DS dịch vụ</th><th class="num grp-svc">− Tri ân</th><th class="num grp-svc">⭐ Ưu đãi ĐB</th><th class="num grp-svc">DS tính thưởng</th>
         <th class="num grp-own">Bán sản phẩm</th><th class="num grp-own">Bán thẻ</th><th class="num grp-own">Làm phụ (${'lượt'})</th>
-        <th class="num grp-hh">HH dịch vụ</th><th class="num grp-hh">HH phụ</th><th class="num grp-hh">HH thẻ</th><th class="num grp-hh">HH SP</th><th class="num grp-hh">Phụ thu</th><th class="num grp-hh">Tổng HH</th></tr></thead>
+        <th class="num grp-hh">HH dịch vụ</th><th class="num grp-hh">HH phụ</th><th class="num grp-hh">HH thẻ</th><th class="num grp-hh">HH SP</th><th class="num grp-hh">${r.surcharge_with_tip ? 'Phụ thu (mùng 5)' : 'Phụ thu'}</th><th class="num grp-hh">Tổng HH</th></tr></thead>
       <tbody>${r.rows.map((x) => `<tr><td><a href="#" data-sl="${x.user_id}" data-g=""><b>${esc(x.name)}</b></a><div class="small muted">${x.main_count} lượt chính</div></td>
         ${GS.map((g) => `<td class="num">${x.by_group[g] ? `<a href="#" data-sl="${x.user_id}" data-g="${esc(g)}">${money(x.by_group[g])}</a>` : '–'}</td>`).join('')}
         <td class="num">${x.other_sales ? `<a href="#" data-sl="${x.user_id}" data-g="Khác">${money(x.other_sales)}</a>` : '–'}</td><td class="num">${money(x.service_sales)}</td><td class="num">${x.gift_sales ? '−' + money(x.gift_sales) : '–'}</td><td class="num">${x.family_sales ? '−' + money(x.family_sales) : '–'}</td><td class="num grp-key"><b>${money(x.bonus_sales)}</b></td>
@@ -3926,8 +3955,8 @@ VIEWS.payroll = async (main) => {
     <div class="card"><h3>Theo nhân viên <span class="small muted">(bấm tên để xem phiếu lương, nhập công/KPI/ứng lương)</span></h3><div class="table-wrap"><table><thead><tr><th>Nhân viên</th><th class="num">Công</th><th class="num">Lương cứng</th><th class="num">Phụ cấp</th><th class="num">Hoa hồng</th><th class="num">Thưởng DS</th><th class="num">KPI</th><th class="num">Bù sàn</th><th class="num">Tip</th><th class="num">Ứng / trừ</th><th class="num">Thực nhận</th><th class="num">Còn trả mùng 10</th></tr></thead>
       <tbody>${r.rows.map((x) => `<tr><td><a href="#" data-ps="${x.user_id}"><b>${esc(x.name)}</b></a>${x.has_params ? '' : ' <span class="badge warn">chưa cài lương</span>'}</td><td class="num">${x.days}/${x.std_days}</td>
         <td class="num">${money(x.base)}</td><td class="num">${money(x.allowance)}</td><td class="num">${money(x.commission)}</td><td class="num">${money(x.bonus)}</td><td class="num">${money(x.kpi)}</td>
-        <td class="num">${x.floor_topup ? money(x.floor_topup) : ''}</td><td class="num">${money(x.tip_shared + x.tip_private)}</td><td class="num">${x.advance + x.minus + (x.warranty || 0) - x.plus ? money(-(x.advance + x.minus + (x.warranty || 0) - x.plus)) : ''}</td><td class="num"><b>${money(x.net)}</b></td><td class="num"><b>${money(x.due10 ?? x.net)}</b></td></tr>`).join('') || '<tr><td colspan="12" class="empty">Chưa có nhân viên</td></tr>'}</tbody>
-      <tfoot><tr><td>Tổng</td><td></td><td class="num">${money(T.base)}</td><td class="num">${money(T.allowance)}</td><td class="num">${money(T.commission)}</td><td class="num">${money(T.bonus)}</td><td class="num">${money(T.kpi)}</td><td class="num">${money(T.floor_topup)}</td><td class="num">${money(T.tips)}</td><td class="num">${T.advance ? money(-T.advance) : ''}</td><td class="num"><b>${money(T.net)}</b></td><td class="num"><b>${money(T.due10 ?? T.net)}</b></td></tr></tfoot></table></div>
+        <td class="num">${x.floor_topup ? money(x.floor_topup) : ''}</td><td class="num">${money(x.tip_shared + x.tip_private + (x.surcharge5 || 0))}</td><td class="num">${x.advance + x.minus + (x.warranty || 0) - x.plus ? money(-(x.advance + x.minus + (x.warranty || 0) - x.plus)) : ''}</td><td class="num"><b>${money(x.net)}</b></td><td class="num"><b>${money(x.due10 ?? x.net)}</b></td></tr>`).join('') || '<tr><td colspan="12" class="empty">Chưa có nhân viên</td></tr>'}</tbody>
+      <tfoot><tr><td>Tổng</td><td></td><td class="num">${money(T.base)}</td><td class="num">${money(T.allowance)}</td><td class="num">${money(T.commission)}</td><td class="num">${money(T.bonus)}</td><td class="num">${money(T.kpi)}</td><td class="num">${money(T.floor_topup)}</td><td class="num">${money(T.tips + (T.surcharge5 || 0))}</td><td class="num">${T.advance ? money(-T.advance) : ''}</td><td class="num"><b>${money(T.net)}</b></td><td class="num"><b>${money(T.due10 ?? T.net)}</b></td></tr></tfoot></table></div>
       <div class="small muted" style="margin-top:8px">Hoa hồng = HH dịch vụ tự làm + HH phụ + HH bán thẻ + phần phụ thu. Thưởng DS tính trên <b>DS tính thưởng</b> (không tính thẻ tri ân, khách ưu đãi đặc biệt). Ngày công lấy theo trang Chấm công; chưa chấm thì lấy công chuẩn trừ ngày off đã duyệt; bạn sửa tay được ở phiếu.</div></div>
     <div class="card"><div class="row"><h3 style="margin:0">💸 Ứng lương tháng ${month.slice(5)}/${month.slice(0, 4)}</h3><span class="spacer"></span>${r.locked ? '' : '<button class="btn primary sm" id="advAdd">+ Ghi ứng lương</button>'}</div>
       ${advAll.length ? `<div class="table-wrap" style="margin-top:8px"><table><thead><tr><th>Ngày</th><th>Nhân viên</th><th class="num">Số tiền</th><th>Đưa bằng</th><th>Ghi chú</th>${r.locked ? '' : '<th></th>'}</tr></thead><tbody>
@@ -4017,6 +4046,7 @@ function payslip(r, uid, after) {
     ${line('Tổng theo cơ chế', money(x.subtotal))}
     ${x.floor_topup ? line('Bù sàn chuyển tiếp', money(x.floor_topup), `sàn ${money(P.floor_amount)}${P.floor_until ? ' đến ' + dmy(P.floor_until) : ''}`) : ''}
     ${line('Tip chung / tip riêng', `${money(x.tip_shared)} / ${money(x.tip_private)}`, 'theo trang Chia tip')}
+    ${x.surcharge5 ? line('Phụ thu khi làm việc', money(x.surcharge5), 'trả mùng 5 cùng tip · trang Chia tip') : ''}
     ${x.plus ? line('Cộng khác', money(x.plus)) : ''}${x.minus ? line('Trừ khác', '−' + money(x.minus)) : ''}${(x.advance_list || []).map((a) => line(`Ứng ${dmy(a.date).slice(0, 5)} · ${esc(a.method_label)}`, '−' + money(a.amount), a.note ? esc(a.note) : '')).join('')}${(x.advance_manual ?? x.advance) ? line(x.advance_list ? 'Ứng khác (nhập tay)' : 'Đã ứng', '−' + money(x.advance_manual ?? x.advance), /ứng = tip đã trả/.test(I.note || '') ? 'tip đã trả' : '') : ''}${x.warranty ? line('🛠 Làm lại bảo hành (lỗi kỹ thuật)', '−' + money(x.warranty)) + x.warranty_list.map((w) => `<div class="small muted" style="padding-left:12px">${dmy(w.date).slice(0, 5)} · ${esc(w.customer || '')} ${esc(w.code || '')} · ${esc(w.role)} −${money(w.amount)}</div>`).join('') : ''}
     <div class="stat-line" style="font-size:1.15em"><span><b>THỰC NHẬN</b></span><b>${money(x.net)}</b></div>
     ${x.due10 != null && x.tip5 ? line('− Tip trả riêng mùng 5', '−' + money(x.tip5), x.tip_paid ? 'đã đánh dấu trả ở Chia tip' : '') : ''}
@@ -4085,21 +4115,34 @@ VIEWS.tips = async (main) => {
   const nm = (id) => esc((r.members.find((m) => m.id === id) || {}).name || staffName(id));
   const shift = (n) => { const [y, m] = month.split('-').map(Number); const d = new Date(Date.UTC(y, m - 1 + n, 1)); return d.toISOString().slice(0, 7); };
   const isPast = r.pay_date <= S.today;
-  main.innerHTML = header('Chia tip', `Tip cả tháng chia đều cho nhóm · ai nghỉ ngày nào không được chia tip ngày đó · trả ngày <b>${dmy(r.pay_date)}</b>`) +
+  const SC = r.surcharge || { on: false, invoices: [], shares: [] };
+  const scOn = SC.on;
+  main.innerHTML = header('Chia tip', `Tip cả tháng chia đều cho nhóm · ai nghỉ ngày nào không được chia tip ngày đó${scOn ? ' · phụ thu khi làm việc trả cùng đợt' : ''} · trả ngày <b>${dmy(r.pay_date)}</b>`) +
     `<div class="card"><div class="row"><button class="btn sm" id="pm">‹</button><input type="month" id="mo" value="${month}" style="width:auto"><button class="btn sm" id="nm">›</button>
       <span class="small muted">Nhóm chia: ${r.members.map((m) => esc(m.name)).join(', ') || '—'}</span>${isMgr() ? '<button class="btn sm" id="pool">Sửa nhóm</button>' : ''}</div></div>
     <div class="grid kpis"><div class="kpi"><div class="l">Tip chung tháng</div><div class="v">${money(r.total_tip)}</div><div class="s">${r.days.length} ngày có tip · chia đều</div></div>
       ${r.total_private ? `<div class="kpi"><div class="l">Tip riêng</div><div class="v">${money(r.total_private)}</div><div class="s">${r.private_list.length} lượt · ai được tặng người đó nhận</div></div>` : ''}
+      ${scOn && SC.invoices.length ? `<div class="kpi"><div class="l">Phụ thu cho nhân viên</div><div class="v">${money(SC.staff_total)}</div><div class="s">${SC.invoices.length} hóa đơn · phụ thu ${money(SC.total)}</div></div>` : ''}
       <div class="kpi"><div class="l">Ngày trả</div><div class="v">${dmy(r.pay_date)}</div><div class="s">${isPast ? 'đã đến hạn trả' : 'mồng 5 tháng sau'}</div></div>
       ${r.unallocated ? `<div class="kpi"><div class="l">Chưa chia được</div><div class="v">${money(r.unallocated)}</div><div class="s">ngày cả nhóm đều nghỉ</div></div>` : ''}</div>
-    <div class="card"><h3>Mỗi người nhận</h3><div class="table-wrap"><table><thead><tr><th>Nhân viên</th><th class="num">Ngày được chia</th><th class="num">Ngày nghỉ có tip</th><th class="num">Tip chung</th><th class="num">Tip riêng</th><th class="num">Tổng nhận</th><th>Trạng thái</th></tr></thead>
+    <div class="card"><h3>Mỗi người nhận</h3><div class="table-wrap"><table><thead><tr><th>Nhân viên</th><th class="num">Ngày được chia</th><th class="num">Ngày nghỉ có tip</th><th class="num">Tip chung</th><th class="num">Tip riêng</th>${scOn ? '<th class="num">Phụ thu</th>' : ''}<th class="num">Tổng nhận</th><th>Trạng thái</th></tr></thead>
       <tbody>${r.shares.map((x) => `<tr><td><b>${esc(x.name)}</b>${x.outside ? ' <span class="small muted">(ngoài nhóm)</span>' : ''}</td><td class="num">${x.outside ? '' : x.days_shared + '/' + r.days.length}</td><td class="num">${x.days_off || ''}</td>
-        <td class="num">${money(x.shared)}</td><td class="num">${x.private ? money(x.private) : ''}</td><td class="num"><b>${money(x.amount)}</b></td>
+        <td class="num">${money(x.shared)}</td><td class="num">${x.private ? money(x.private) : ''}</td>${scOn ? `<td class="num">${x.surcharge ? money(x.surcharge) : ''}</td>` : ''}<td class="num"><b>${money(x.amount)}</b></td>
         <td>${x.paid_at ? `<span class="badge ok">Đã trả ${money(x.paid_amount)}</span> <span class="small muted">${dmy(x.paid_at.slice(0, 10))}${x.paid_by_name ? ' · ' + esc(x.paid_by_name) : ''}</span>${x.paid_amount !== x.amount ? ' <span class="badge warn">số đã đổi</span>' : ''}${isMgr() ? ` <button class="btn sm" data-unpay="${x.user_id}">Hủy</button>` : ''}`
           : isMgr() ? `<button class="btn sm" data-pay="${x.user_id}" ${x.amount ? '' : 'disabled'}>Đánh dấu đã trả</button>` : '<span class="muted small">Chưa trả</span>'}</td></tr>`).join('')}</tbody>
-      <tfoot><tr><td>Tổng</td><td></td><td></td><td class="num">${money(r.shares.reduce((a, x) => a + x.shared, 0))}</td><td class="num">${money(r.shares.reduce((a, x) => a + x.private, 0))}</td><td class="num"><b>${money(r.shares.reduce((a, x) => a + x.amount, 0))}</b></td><td></td></tr></tfoot></table></div>
+      <tfoot><tr><td>Tổng</td><td></td><td></td><td class="num">${money(r.shares.reduce((a, x) => a + x.shared, 0))}</td><td class="num">${money(r.shares.reduce((a, x) => a + x.private, 0))}</td>${scOn ? `<td class="num">${money(r.shares.reduce((a, x) => a + (x.surcharge || 0), 0))}</td>` : ''}<td class="num"><b>${money(r.shares.reduce((a, x) => a + x.amount, 0))}</b></td><td></td></tr></tfoot></table></div>
       ${r.private_list.length ? `<details class="small" style="margin-top:8px"><summary>Chi tiết tip riêng (${r.private_list.length} lượt)</summary>${r.private_list.map((p) => `<div>${dmy(p.date)} · ${esc(p.code)} · ${esc(p.customer_name || '')} → <b>${nm(p.user_id)}</b> ${money(p.amount)}</div>`).join('')}</details>` : ''}
       <div class="small muted" style="margin-top:8px">Tip chung lấy từ ô “Tip chung” ở phiếu thu, chia đều. Tip riêng (khách tặng riêng 1 người) người đó nhận nguyên, không chia. Nghỉ = đơn off <b>cả ngày</b> đã duyệt ở trang Lịch off; nghỉ vài giờ / nửa ngày: khách đến trong giờ nghỉ thì tip lượt đó chỉ chia người có mặt. Làm tròn đến đồng nên tổng có thể lệch vài đồng.</div></div>
+    ${scOn ? `<div class="card"><h3>Phụ thu khi làm việc</h3>${SC.invoices.length ? (() => {
+      const byDay = new Map(); for (const x of SC.invoices) { if (!byDay.has(x.date)) byDay.set(x.date, []); byDay.get(x.date).push(x); }
+      return `<div class="table-wrap"><table><thead><tr><th>Ngày</th><th>Hóa đơn · khách</th><th>Hạng mục</th><th class="num">Phụ thu</th><th class="num">Cửa hàng giữ</th><th>Nhân viên nhận</th></tr></thead><tbody>${[...byDay].map(([d, list]) => list.map((x, k) => `<tr>
+        <td>${k ? '' : `<b>${dmy(d)}</b>${list.length > 1 ? `<div class="small muted">${list.length} HĐ · ${money(list.reduce((a, y) => a + y.surcharge, 0))}</div>` : ''}`}</td>
+        <td>${esc(x.time || '')} <a href="#" data-tv="${x.id}">${esc(x.code)}</a> ${esc(x.customer)}</td>
+        <td class="small">${x.cats.map((c) => `<div class="nowrap">${esc(c.cat)}: ${money(c.amount)}</div>`).join('')}</td>
+        <td class="num">${money(x.surcharge)}</td><td class="num muted">${money(x.salon_part)}</td>
+        <td class="small"><details class="tipd"><summary>${x.people.map((p) => `${esc(p.name)} <b>${money(p.amount)}</b>`).join(' · ')}</summary>${x.lines.map((l) => `<div class="nowrap muted">${esc(l.item)} → ${esc(l.name)} ${money(l.amount)}</div>`).join('') || '<div class="muted">chia theo người nhận khách</div>'}</details></td></tr>`).join('')).join('')}</tbody></table></div>`;
+    })() : '<div class="empty">Tháng này chưa có phụ thu</div>'}
+      <div class="small muted" style="margin-top:8px">Cách tính: cửa hàng giữ ${Math.round((SC.salon_rate ?? 0.33) * 100)}%, còn lại chia theo giá từng dòng dịch vụ cho người làm chính + người phụ của dòng đó (có phụ thì chia đôi). Phần khách trả bằng thẻ tri ân không có phụ thu; khách nợ thì tính vào tháng khách trả. Bấm tên người nhận để xem từng dòng. Trả mùng 5 cùng tip, không nằm trong hoa hồng Bảng lương.</div></div>` : ''}
     <div class="card"><h3>Chi tiết từng ngày</h3>${r.days.length ? `<div class="table-wrap"><table><thead><tr><th>Ngày</th><th class="num">Tip</th><th class="num">Số người chia</th><th class="num">Mỗi người</th><th>Nghỉ (không chia)</th><th>Ghi chú</th></tr></thead>
       <tbody>${r.days.map((d) => `<tr><td>${dmy(d.date)}</td><td class="num"><details class="tipd"><summary>${money(d.tip)}</summary>${(d.list || []).map((t) => `<div class="small" style="text-align:left;white-space:nowrap">${esc(t.time || '')} <a href="#" data-tv="${t.id}">${esc(t.customer || t.code)}</a>${t.staff ? ' · ' + esc(t.staff) : ''} · <b>${money(t.tip)}</b>${(t.away || []).length ? ` <span class="badge warn" title="Đang nghỉ lúc khách này đến → không chia tip lượt này">${t.away.map(nm).join(', ')} nghỉ, không chia</span>` : ''}${t.auto_extra ? ` <span class="badge warn" title="Sổ ghi thu nhiều hơn giá dịch vụ, app tự chuyển phần dư vào tip">gồm ${money(t.auto_extra)} tiền dư tự chuyển</span>` : ''} <span class="muted">(${t.source})</span></div>`).join('')}</details></td><td class="num">${d.present.length}</td><td class="num">${d.share != null ? money(d.share) : Object.entries(d.by || {}).map(([id, a]) => `<div class="small nowrap">${nm(Number(id))}: ${money(a)}</div>`).join('')}</td>
         <td>${d.absent.map((id) => `<span class="badge bad">${nm(id)}</span>`).join(' ')}</td>
@@ -4563,7 +4606,7 @@ VIEWS.settings = async (main) => {
       ['bank_info', 'Thông tin chuyển khoản (in trên hóa đơn)', 'text'], ['receipt_footer', 'Lời cảm ơn cuối hóa đơn', 'text'], ['return_days', 'Nhắc khách quay lại sau (ngày)', 'number'], ['birthday_days', 'Nhắc sinh nhật trước (ngày)', 'number'],
       ['card_expiry_days', 'Nhắc thẻ sắp hết hạn trước (ngày)', 'number'], ['card_low_balance', 'Nhắc khi số dư thẻ ≤ (đồng)', 'number'],
       ['assistant_rate', 'Người phụ dòng cắt/gội… (trích từ HH dòng, 0.03 = 3%)', 'number'], ['assistant_rate_chem', 'Người phụ dòng hóa chất (trích từ HH dòng, 0.05 = 5%)', 'number'], ['card_new_rate', 'HH bán thẻ mới (0.05 = 5%)', 'number'],
-      ['card_renewal_rate', 'HH khách mua lại thẻ (0.03 = 3%)', 'number'], ['surcharge_salon_rate', 'Phụ thu: phần cửa hàng giữ (0.33 = 33%, còn lại chia thợ)', 'number'], ['retail_markup', 'Giá bán lẻ tự đặt = giá nhập + bao nhiêu % (hàng bán lẻ chưa có giá)', 'number'], ['book_money_until', 'Từ ngày này sổ đặt lịch chỉ lấy lịch hẹn, tiền tính trên app (để trống = vẫn lấy tiền từ sổ)', 'date'], ['qr_bank', 'QR chuyển khoản: mã ngân hàng (VD VCB, TCB, MB, ACB)', 'text'], ['qr_account', 'QR chuyển khoản: số tài khoản', 'text'], ['qr_name', 'QR chuyển khoản: tên chủ tài khoản (không dấu)', 'text'], ['payment_methods', 'Hình thức thanh toán (cách nhau dấu phẩy)', 'text']];
+      ['card_renewal_rate', 'HH khách mua lại thẻ (0.03 = 3%)', 'number'], ['surcharge_salon_rate', 'Phụ thu: phần cửa hàng giữ (0.33 = 33%, còn lại chia thợ)', 'number'], ['surcharge_cats', 'Hạng mục phụ thu khi làm việc (cách nhau dấu phẩy)', 'text'], ['surcharge_tip_from', 'Từ tháng này phụ thu của nhân viên trả mùng 5 cùng tip (YYYY-MM, VD 2027-01; trống = vẫn tính vào hoa hồng Bảng lương)', 'text'], ['retail_markup', 'Giá bán lẻ tự đặt = giá nhập + bao nhiêu % (hàng bán lẻ chưa có giá)', 'number'], ['book_money_until', 'Từ ngày này sổ đặt lịch chỉ lấy lịch hẹn, tiền tính trên app (để trống = vẫn lấy tiền từ sổ)', 'date'], ['qr_bank', 'QR chuyển khoản: mã ngân hàng (VD VCB, TCB, MB, ACB)', 'text'], ['qr_account', 'QR chuyển khoản: số tài khoản', 'text'], ['qr_name', 'QR chuyển khoản: tên chủ tài khoản (không dấu)', 'text'], ['payment_methods', 'Hình thức thanh toán (cách nhau dấu phẩy)', 'text']];
     sb.innerHTML = `<form id="pf"><div class="form-grid">${F.map(([k, l, t]) => `<div><label>${l}</label><input name="${k}" type="${t}" step="any" value="${esc(s[k])}"></div>`).join('')}</div>
       <div class="err"></div><div class="modal-foot"><button class="btn primary">Lưu tham số</button></div></form>`;
     $('#pf').onsubmit = (e) => { e.preventDefault(); guard($('#pf button'), async () => { await api('/settings', { method: 'PUT', body: formData($('#pf')) }); toast('Đã lưu'); boot(); }); };

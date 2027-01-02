@@ -35,7 +35,7 @@ db.prepare("INSERT OR IGNORE INTO settings(key,value) VALUES ('one_box_from', da
 if (!db.prepare('PRAGMA table_info(expenses)').all().some((c) => c.name === 'import_ref')) db.exec('ALTER TABLE expenses ADD COLUMN import_ref TEXT');
 // Nguồn tiền: fund = tiền mặt tại tiệm (quỹ/két, mặc định); staff = nhân viên ứng trước (TM/CK cá nhân) → chờ hoàn ứng;
 // owner = chủ trả cá nhân (không đụng quỹ, vẫn là chi phí tiệm). spread_months: chia đều chi phí cho N tháng (app trả năm, đồ dùng lâu).
-for (const c of ['source TEXT', 'pay_method TEXT', 'spread_months INTEGER NOT NULL DEFAULT 1', 'reimbursed_at TEXT', 'reimburse_method TEXT', 'reimbursed_by INTEGER']) {
+for (const c of ['source TEXT', 'pay_method TEXT', 'spread_months INTEGER NOT NULL DEFAULT 1', 'reimbursed_at TEXT', 'reimburse_method TEXT', 'reimbursed_by INTEGER', 'ship_visit_id INTEGER']) {
   if (!db.prepare('PRAGMA table_info(expenses)').all().some((x) => x.name === c.split(' ')[0])) db.exec('ALTER TABLE expenses ADD COLUMN ' + c);
 }
 const SOURCES = { fund: 'Tiền mặt tại tiệm', staff: 'Nhân viên ứng trước', owner: 'Chủ trả cá nhân' };
@@ -53,7 +53,7 @@ function monthShare(e, month) {
 function monthExpenses(month) {
   const from = month + '-01';
   const rows = db.prepare(`SELECT e.*, u.full_name by_name FROM expenses e LEFT JOIN users u ON u.id=e.created_by
-    WHERE e.kind='out' AND e.status='approved' AND e.date<=? AND date(e.date, '+' || (COALESCE(e.spread_months,1)) || ' months') > ?`).all(month + '-31', from);
+    WHERE e.kind='out' AND e.status='approved' AND e.ship_visit_id IS NULL AND e.date<=? AND date(e.date, '+' || (COALESCE(e.spread_months,1)) || ' months') > ?`).all(month + '-31', from);
   return rows.map((e) => ({ ...e, share: monthShare(e, month) })).filter((e) => e.share > 0);
 }
 

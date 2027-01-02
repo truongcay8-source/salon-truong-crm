@@ -63,13 +63,13 @@ async function exportWorkbook({ from, to, full }) {
     const ls = byV.get(v.id) || [{}];
     ls.forEach((x, k) => out.push({ code: v.code, date: v.date, time: v.time, customer_name: v.customer_name, phone: v.phone,
       service: x.service || v.services || '', grp: x.grp || '', main: x.main || v.main_name || '', asst: x.asst || '', amount: x.amount ?? null, hh_main: x.hh_main ?? null, hh_asst: x.hh_asst ?? null,
-      ...(k === 0 ? { total: v.total, surcharge: v.surcharge, discount: v.discount, card_paid: v.card_paid, cash_paid: v.cash_paid, payment_method: v.payment_method, tip: v.tip,
+      ...(k === 0 ? { total: v.total, surcharge: v.surcharge, ship_fee: v.ship_fee || 0, discount: v.discount, card_paid: v.card_paid, cash_paid: v.cash_paid, payment_method: v.payment_method, tip: v.tip,
         main_name: v.main_name, formula: v.formula, note: v.note } : {}) }));
   }
   const lw = sheet(wb, 'Lượt làm', [
     ['Mã HĐ', 'code', 9], ['Ngày', 'date', 11], ['Giờ', 'time', 7], ['Khách', 'customer_name', 22], ['SĐT', 'phone', 13],
     ['Dịch vụ', 'service', 30], ['Nhóm', 'grp', 13], ['Thợ chính', 'main', 12], ['Thợ phụ', 'asst', 12], ['Tiền DV', 'amount', 12, M], ['HH thợ chính', 'hh_main', 12, M], ['HH thợ phụ', 'hh_asst', 11, M],
-    ['Doanh số HĐ', 'total', 12, M], ['Phụ thu', 'surcharge', 10, M], ['Giảm giá', 'discount', 10, M], ['Trừ thẻ', 'card_paid', 11, M], ['Thực thu', 'cash_paid', 12, M],
+    ['Doanh số HĐ', 'total', 12, M], ['Phụ thu', 'surcharge', 10, M], ['Tiền ship (thu hộ)', 'ship_fee', 11, M], ['Giảm giá', 'discount', 10, M], ['Trừ thẻ', 'card_paid', 11, M], ['Thực thu', 'cash_paid', 12, M],
     ['Hình thức TT', 'payment_method', 13], ['Tip', 'tip', 9, M], ['Người nhận khách', 'main_name', 13], ['Công thức', 'formula', 34], ['Ghi chú', 'note', 28],
   ], out);
   for (const c of ['H', 'I']) lw.getCell(c + '1').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFDDEBF7' } };
