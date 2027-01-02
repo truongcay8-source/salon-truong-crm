@@ -755,7 +755,7 @@ app.get('/api/visits/export', OWNER, async (req, res) => {
   });
   const tr = h.addRow({ date: 'TỔNG', customer: vs.length + ' hóa đơn', ...sum }); tr.font = { bold: true };
   // Vinh 03/12: mỗi dòng dịch vụ 1 dòng Excel – thợ chính + thợ phụ CỦA DÒNG ĐÓ, doanh số / hoa hồng / phụ thu theo dòng
-  const st = getSettings(), rateA = (g) => Number(g === 'Hóa chất' ? st.assistant_rate_chem : st.assistant_rate) || 0;
+  const st = getSettings();
   const nameOf = (id) => (id ? (db.prepare('SELECT full_name FROM users WHERE id=?').get(id) || {}).full_name || '' : '');
   const d = mk('Từng dịch vụ – thợ', [['Ngày', 'date', 11], ['Mã HĐ', 'code', 10], ['Khách', 'customer', 22], ['Dịch vụ', 'name', 34], ['Nhóm', 'grp', 14], ['Giá', 'price', 12, 1],
     ['Doanh số dòng', 'net', 13, 1], ['Phụ thu dòng', 'sc', 11, 1], ['Thợ chính', 'staff', 13], ['% HH', 'rate', 7], ['HH thợ chính', 'hh', 12, 1], ['Phụ thu thợ chính', 'sc_m', 12, 1],
@@ -769,7 +769,7 @@ app.get('/api/visits/export', OWNER, async (req, res) => {
       const hpId = i.assistant_id > 0 ? i.assistant_id : i.assistant_id === 0 ? null : v.assistant_id;
       const hp = hpId && hpId !== (i.staff_id || v.main_staff_id) ? i.assistant_name || nameOf(hpId) : '';
       const net = Math.round(i.price * f), base = Math.round(i.price * f * (i.commission_rate || 0));
-      const hhA = !hp ? 0 : i.assistant_id > 0 ? i.asst_commission || 0 : (db.prepare('SELECT commission_enabled e FROM users WHERE id=?').get(hpId) || {}).e ? Math.min(Math.round(i.price * f * rateA(i.grp)), base) : 0;
+      const hhA = !hp ? 0 : i.assistant_id > 0 ? i.asst_commission || 0 : (db.prepare('SELECT commission_enabled e FROM users WHERE id=?').get(hpId) || {}).e ? L.asstShare(i.grp, i.price, f, base) : 0;
       const sc = scm.get(i.id) || { full: 0, doer_sc: 0, asst_sc: 0 };
       d.addRow({ date: dmy(v.date), code: v.code, customer: v.customer_name, name: i.name, grp: i.grp, price: i.price, net, sc: sc.full, staff: doer, rate: i.commission_rate ? Math.round(i.commission_rate * 1000) / 10 + '%' : '',
         hh: i.commission || 0, sc_m: sc.doer_sc, asst: hp, hh_a: hhA, sc_a: sc.asst_sc, recv: v.main_staff_name || '' });
