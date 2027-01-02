@@ -224,7 +224,7 @@ const DEFAULT_SETTINGS = {
   // Vinh 02/01/2027: hạng mục phụ thu khi làm việc (cách nhau dấu phẩy, sửa ở Tham số) – giả định, Vinh sửa lại cho đúng
   surcharge_cats: 'Ngoài giờ (sau 19h), Tóc dài / dày, Ngày lễ – Tết, Làm tại nhà khách, Khác',
   // Từ tháng này phần phụ thu của nhân viên trả MÙNG 5 cùng tip (trang Chia tip), không nằm trong hoa hồng Bảng lương (mùng 10)
-  surcharge_tip_from: '2027-01',
+  surcharge_tip_from: '2026-12', // Vinh chọn 02/01/2027: áp từ tháng 12/2026 (trả 05/01/2027)
   qr_bank: '', // mã ngân hàng cho QR chuyển khoản (VD: VCB, TCB, MB, 970436)
   qr_account: '',
   qr_name: '',
